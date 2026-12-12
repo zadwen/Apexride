@@ -2,7 +2,7 @@
 
 <img src="Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="Apex Ridge" width="112" height="112">
 
-A three-lap time trial for iPhone, iPad and the web. Choose a car, queue a track on the radio and set a personal best on a 1,007 m mountain circuit.
+A circuit racer for iPhone, iPad and the web. Choose a car and race seven rivals, or set a personal best, on a mountain circuit in changing weather.
 
 **iOS 17+** · **SwiftUI** · **SceneKit** · **GameController** · **AVFoundation** · **Web: three.js + Web Audio**
 
@@ -51,11 +51,18 @@ High targets 60 fps with 4× MSAA, a 1.75× screen scale cap, native camera HDR,
 
 ## Web version
 
-The [web/](web) folder is a browser port of the same game: the same circuit, the same four cars and bodywork (exported from [Tools/bodyshop.py](Tools/bodyshop.py) with `--glb`), the same torque curve, six-speed gearbox, tuning profiles, radio and HDR sky. It needs WebGL 2 and runs in current Chrome, Edge, Firefox and Safari, including on phones.
+The [web/](web) folder is the lead build of the next version (the iOS port follows). It needs WebGL 2 and runs in current Chrome, Edge, Firefox and Safari, including on phones.
+
+- **Race** seven AI rivals over three laps of the 2.47 km Ridge Circuit, or run a solo **Time Trial**. Rivals follow a precomputed minimum-curvature racing line with a grip-limited speed profile, overtake, slipstream, use nitrous on straights and rejoin after an off. Mild catch-up keeps the pack close.
+- **Weather:** Changing (dry start, clouds build, a shower or storm, then it clears), Clear, Rain or Storm. The road soaks and dries over time: it gets darker and glossier and loses up to 30 % grip. Rain streaks, tyre spray, fog, lightning and thunder come with it.
+- **Nitrous and drifting:** hold Shift / N (or the NOS button) for +55 % torque while the tank lasts. Drifting scores points with a combo multiplier up to ×5 and refills the tank. So do slipstreaming and a slow trickle.
+- **Assists:** Full, Sport (default) or Off: traction control, ABS, stability control and a drift guard.
+- **Sound:** every engine is synthesised from its own firing order (V8, I6, V10, V12), with on/off-throttle layers, lift-off crackle, turbo whine, nitrous hiss, tyre squeal, wind, rain and positional rival engines.
+- **Cameras:** chase, far chase and bumper (C or gamepad Y).
 
 **Play:** <https://zadwen.github.io/Apexride/>. The [Web version workflow](.github/workflows/pages.yml) tests and deploys `web/` on every push to main. One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 
-**Controls:** ← → or A D steer, ↑ or W gas, ↓ or S brake, Space drift, R recover (+2 s), Esc pause, M mute, Q E switch car, Enter start. A standard gamepad uses the left stick, right and left triggers, A for drift and Start for pause. On touch screens the same on-screen pedals as iOS appear.
+**Controls:** ← → or A D steer, ↑ or W gas, ↓ or S brake, Space handbrake, Shift or N nitrous, C camera, R recover (+2 s), Esc pause, M mute, Q E switch car, Enter start. A standard gamepad uses the left stick, right and left triggers, A for handbrake, B or RB for nitrous, Y for camera and Start for pause. On touch screens, on-screen pedals plus DRIFT and NOS buttons appear.
 
 **Run locally:** any static server works, e.g. `cd web` then `npm run serve` and open <http://localhost:8173>. Opening `index.html` straight from disk does not work, because browsers block ES modules on `file://`.
 
@@ -68,7 +75,7 @@ How the web build avoids shaking and glitches:
 - **Smoothed chase camera** (a port of `ChaseCamera`) with per-axis lerp, shortest-arc yaw and a slightly wider lens at speed.
 - **Rendering:** 4× MSAA HDR render target, ACES tone mapping, bloom, speed blur, PCF soft shadows with the same texel snapping as iOS, polygon offset on road decals against z-fighting, a 0.4 m near plane, and adaptive resolution steps of 1.75×, 1.48× and 1.25×. **Eco 30** turns post-processing and shadows off and draws at 30 fps. Physics stays at 120 Hz.
 
-[web/tests/drive.test.mjs](web/tests/drive.test.mjs) is the web counterpart of the SceneKit rig. An autopilot drives every car for three laps, then runs a drift tap and a full-lock barrier hit, checking for finite state, rail containment, lap times and body-attitude jitter. Run it with `cd web && npm ci && npm test`.
+[web/tests/drive.test.mjs](web/tests/drive.test.mjs) is the web counterpart of the SceneKit rig. An autopilot drives every car for three laps, then runs a drift tap and a full-lock barrier hit, checking for finite state, rail containment, lap times and body-attitude jitter. [web/tests/race.test.mjs](web/tests/race.test.mjs) races eight AI cars for two laps with car-to-car contact and checks that every car finishes inside the barriers. Run both with `cd web && npm ci && npm test`.
 
 ## Import a car
 

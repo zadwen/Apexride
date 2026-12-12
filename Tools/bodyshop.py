@@ -12,12 +12,43 @@ GLB = '--glb' in sys.argv
 if not GLB:
     from pxr import Usd, UsdGeom, UsdShade, UsdUtils, Gf, Sdf, Vt
 
+# Vehicle frame = chassis frame of the game: ground at y=-0.586, wheel centres
+# at y=-0.241, axles at z=+-wheelbase/2, wheels at x=+-(width/2-0.135).
+GROUND=-.586
+WHEEL_Y=.345+GROUND
+ARCH=.368
+# Side-view curves use z as a fraction of half length (+1 = nose) and heights in
+# metres above the ground. zw/za/zc/zb: windscreen base, roof front, roof rear,
+# backlight base. zq: rear end of the side glass. P: plan half-width / (W/2).
 CARS = [
-    # file, length, width, wheelbase, roof top, roof aft offset, paint
-    ("velocita",4.45,1.91,2.68,.712,-.295,0xff4716),
-    ("strada",4.18,1.86,2.49,.778,-.12,0x1ac9e0),
-    ("solara",4.57,2.0,2.74,.601,.085,0xf6bf28),
-    ("vanta",4.75,2.04,2.82,.542,.22,0xb197ff)
+    dict(id="velocita",L=4.45,W=1.91,B=2.68,paint=0xff4716,mid=False,wing=False,
+         zw=.13,za=-.20,zc=-.47,zb=-.80,zq=-.58,roof=1.27,sh=.90,g0=.77,g1=.57,ym=.55,
+         nose=.40,lean=.10,roofmat='paint',
+         D=[(-1,.90),(-.95,.965),(-.84,.985),(-.5,.99),(.13,.93),(.4,.85),(.72,.765),(.93,.68),(1,.60)],
+         S=[(-1,.86),(-.88,.93),(-.64,.975),(-.3,.90),(.15,.86),(.58,.835),(.86,.75),(1,.60)],
+         Y=[(-1,.34),(-.9,.19),(-.74,.125),(.78,.125),(.93,.16),(1,.25)],
+         P=[(-1,.84),(-.92,.955),(-.64,1.0),(-.3,.945),(.2,.95),(.6,.99),(.88,.945),(1,.82)]),
+    dict(id="strada",L=4.18,W=1.86,B=2.49,paint=0x1ac9e0,mid=False,wing=True,
+         zw=.30,za=-.03,zc=-.44,zb=-.80,zq=-.60,roof=1.30,sh=.90,g0=.78,g1=.59,ym=.56,
+         nose=.42,lean=.09,roofmat='carbon',
+         D=[(-1,.94),(-.92,.99),(-.8,1.0),(-.5,1.0),(.30,.94),(.55,.865),(.82,.77),(.95,.70),(1,.64)],
+         S=[(-1,.90),(-.86,.97),(-.62,.99),(-.25,.92),(.2,.88),(.58,.855),(.86,.77),(1,.64)],
+         Y=[(-1,.36),(-.9,.2),(-.72,.13),(.75,.13),(.92,.17),(1,.26)],
+         P=[(-1,.86),(-.9,.965),(-.62,1.0),(-.25,.95),(.2,.95),(.6,.99),(.88,.95),(1,.83)]),
+    dict(id="solara",L=4.57,W=2.0,B=2.74,paint=0xf6bf28,mid=True,wing=False,
+         zw=.42,za=.08,zc=-.17,zb=-.86,zq=-.30,roof=1.15,sh=.91,g0=.69,g1=.50,ym=.52,
+         nose=.33,lean=.11,roofmat='paint',
+         D=[(-1,.90),(-.93,.965),(-.82,.975),(-.5,.97),(.42,.79),(.6,.68),(.85,.58),(.96,.52),(1,.47)],
+         S=[(-1,.86),(-.86,.95),(-.6,1.0),(-.3,.90),(.1,.78),(.6,.80),(.84,.70),(1,.49)],
+         Y=[(-1,.33),(-.9,.17),(-.72,.11),(.76,.11),(.93,.14),(1,.22)],
+         P=[(-1,.85),(-.9,.965),(-.6,1.0),(-.25,.93),(.15,.935),(.6,.985),(.88,.94),(1,.80)]),
+    dict(id="vanta",L=4.75,W=2.04,B=2.82,paint=0xb197ff,mid=True,wing=True,
+         zw=.46,za=.16,zc=-.12,zb=-.74,zq=-.26,roof=1.11,sh=.91,g0=.64,g1=.46,ym=.50,
+         nose=.31,lean=.12,roofmat='carbon',
+         D=[(-1,.88),(-.93,.95),(-.8,.96),(-.5,.94),(.46,.76),(.62,.65),(.86,.55),(.96,.49),(1,.44)],
+         S=[(-1,.85),(-.85,.96),(-.6,1.01),(-.28,.88),(.1,.75),(.6,.79),(.85,.68),(1,.46)],
+         Y=[(-1,.32),(-.9,.16),(-.72,.10),(.76,.10),(.93,.13),(1,.20)],
+         P=[(-1,.84),(-.9,.965),(-.6,1.0),(-.25,.92),(.15,.93),(.6,.985),(.88,.935),(1,.79)]),
 ]
 MATS = dict(
     rubber=(0x15171a,.77,0), glass=(0x101e2c,.105,.35), dark=(0x0a101a,.29,.3),
@@ -43,8 +74,19 @@ class Mesh:
         fn=np.cross(b-a,c-a)
         keep=np.linalg.norm(fn,axis=1)>1.e-10
         fs,fn=fs[keep],fn[keep]
+        if not len(fs): return
+        # Keep only referenced vertices so shared lofted grids stay compact.
+        used=np.unique(fs)
+        remap=np.full(len(p),-1)
+        remap[used]=np.arange(len(used))
+        p,fs=p[used],remap[fs]
         ns=np.zeros_like(p)
-        for ix in fs.T: np.add.at(ns,ix,norm(fn))
+        fb=np.zeros_like(p)
+        for ix in fs.T: np.add.at(ns,ix,norm(fn)); fb[ix]=norm(fn)
+        # Where adjacent face normals cancel (folds, tube poles) the sum is ~0,
+        # which shaders would normalise to NaN: use one adjacent face instead.
+        weak=np.linalg.norm(ns,axis=1)<1e-4
+        ns[weak]=fb[weak]
         pts,normals,tris=self.parts.setdefault(mat,([],[],[]))
         tris.extend((fs+len(pts)).tolist())
         pts.extend(p.tolist())
@@ -165,169 +207,251 @@ class Mesh:
             assert loaded.GetDefaultPrim().IsValid()
             print(file, total,'triangles',Path(file).stat().st_size,'bytes',flush=True)
 
-def coupe(index,spec):
-    name,length,width,base,top,cab,rgb=spec
-    MATS['paint']=(rgb,.195,.48)
-    m=Mesh()
-    l,w,ax=length/2,width/2,base/2
-    exotic=index>=2
-    rear=[.266,.315,.292,.303][index]
-    nose=[.046,.087,.022,.003][index]
-    # Belt line and plan outline through both wheel centres.
-    belt=curve([(-1,rear),(-.89,rear+.025),(-.62,[.342,.371,.352,.38][index]),
-                (-.15,.278),(.30,[.26,.317,.245,.225][index]),(.60,[.254,.29,.243,.239][index]),(.82,.185),(.96,nose+.048),(1,nose)])
-    plan=curve([(-1,.87),(-.94,.968),(-.65,1),(-.2,.922 if exotic else .954),
-                (.22,.941),(.61,.996),(.93,.948),(1,.80)])
-    def cut(z):return max(0,1-min((abs(z+ax)/.43)**2,(abs(z-ax)/.43)**2))
-    def bottom(z):
-        d=min(abs(z-ax),abs(z+ax))
-        if d>=.392:return -.395+.033*(z/l)**6
-        return -.227+math.sqrt(max(0,.392**2-d*d))
-    def hood(u,z):
-        a=abs(u)
-        wi=plan(z/l)*w
-        flare=.042*math.exp(-((a-.805)/.171)**2)*min(1,.18+cut(z)*1.2)
-        spine=(.024 if exotic else .042)*(1-a*a)
-        return np.array([wi*u,float(belt(z/l))+flare+spine-.033*a**9,z])
-    def flank(u,z):
-        high=hood(1,z)
-        low=bottom(z)
-        lip=.009*np.exp(-((u-.075)/.08)**2)
-        wi=high[0]*(1+.026*sin(pi*u)-.066*(1-u)**2) + lip
-        return [wi,low+(high[1]-low)*u,z]
-    zs=np.unique(np.round(np.concatenate([np.linspace(-l,l,81),
-        *[s*ax+.392*sin(np.linspace(-pi/2,pi/2,35)) for s in (-1,1)],[-l+.025,l-.025]]),6))
-    ulist=np.linspace(-1,1,35)
-    m.grid('paint',[[hood(u,z) for u in ulist] for z in zs])
-    def fascia(s,x,y,pad=0):
-        # Rounded wrap at the nose and tail.
-        return [x,y,s*(l+pad-.052*(x/w)**4-.012*((y+.08)*4)**2)]
-    for s in [-1,1]:
-        g=[]
-        for z in zs:
-            row=[flank(u,z) for u in [0,.04,.13,.26,.39,.53,.67,.79,.91,.976,1]]
-            g.append(np.array(row)*[s,1,1])
-        m.grid('paint',g,flip=s>0)
-        for z0 in (-ax,ax):
-            ring=np.linspace(-pi/2,pi/2,32)
-            zz=z0+.392*sin(ring)
-            edge=[flank(.01,z) for z in zz]
-            edge=np.array(edge)*[s,1,1]
-            m.pipe('carbon',edge,.011)
-            m.grid('shadow',[[v,v-[s*.26,0,0]] for v in edge],flip=s<0)
-        # Door shut lines, side intake blades, sill and a two-piece mirror.
-        zsill=(base-.83)/2
-        m.block('carbon',[s*w*.896,-.378,0],[.133,.078,2*zsill])
-        m.pipe('paint',[[s*w*.951,-.38,-zsill],[s*w*.967,-.356,.13],[s*w*.957,-.355,zsill]],.014)
-        z1,z2=-ax+.50,ax-.48
-        seam=[(.97,z1+.06),(.62,z1),(.18,z1+.06),(.106,z1+.18),(.092,z2-.17),(.17,z2-.07),(.70,z2),(.97,z2-.11)]
-        m.pipe('dark',[(np.array(flank(u,z))+[.003,0,0])*[s,1,1] for u,z in seam],.005)
-        h=np.array(flank(.79,z1+.22))*[s,1,1]
-        m.block('dark',h+[s*.008,0,0],[.025,.032,.162])
-        m.pipe('dark',[[s*w*.79,.285,cab+.49],[s*(w+.025),.366,cab+.47]],.022)
-        m.block('paint',[s*(w+.033),.39,cab+.455],[.212,.089,.149],roundness=.55)
-        m.block('glass',[s*(w+.035),.389,cab+.391],[.17,.059,.024],roundness=.5)
-        if exotic:
-            profile=[(.8,z1+.12),(.78,z1+.54),(.17,z1+.18),(.10,z1+.045)]
-            panel=[(np.array(flank(u,z))+[.03,0,0])*[s,1,1] for u,z in profile]
-            m.add('shadow',panel,[[0,1,2],[2,3,0]],flip=s>0)
-            m.pipe("carbon",panel+[panel[0]],.015)
-        # Headlight islands are embedded in the curved hood and carry two blades.
-        x0=.49 if not exotic else .56
-        def lens(u,v):
-            x=x0+(.90-x0)*u
-            z=l-.052-.182*u-v*(.145 if not exotic else .102)
-            return hood(s*x,z)+[0,.009,0]
-        m.grid('dark',[[lens(u,v) for u in np.linspace(0,1,12)] for v in np.linspace(0,1,5)],flip=s<0)
-        for t in [.20,.65]:
-            m.pipe('led',[lens(u,t)+[0,.012,0] for u in np.linspace(.06,.94,11)],.010)
-        m.pipe('signal',[lens(.97,v)+[0,.011,0] for v in [.12,.9]],.011)
-        m.pipe('dark',[hood(s*u,z)+[0,.004,0] for u,z in [(.43,l-.058),(.52,l-.23),(.59,ax),(.67,cab+.97)]],.005)
-        for i in range(3 if exotic else 2):
-            z=ax+.09-i*.055
-            m.pipe('carbon',[hood(s*u,z)+[0,.008,0] for u in np.linspace(.29,.49,7)],.016)
-        # Front and tail surfaces share their border vertices with the top skin.
-        face=[]
-        for u in ulist:
-            high=hood(u,s*l)
-            face.append([np.array(fascia(s,high[0]*(.985+.032*sin(t*pi)),(1-t)*(-.365)+high[1]*t)) if t<1 else high for t in (0,.12,.3,.5,.78,.94,1)])
-        m.grid('paint',face,flip=s<0)
-        # Lip, recessed lower intake, fine grille strakes.
-        m.block('carbon',[0,-.369,s*(l-.042)],[w*1.72,.053,.22])
-        m.block('shadow',[0,-.215,s*(l+.001)],[w*1.46,.183,.052],roundness=.32)
-        for i in range(-7,8):
-            m.block('carbon',[w*i*.088,-.219,s*(l+.03)],[.013,.142,.018])
-    if exotic:
-        # Tapered side inlets, carbon centre nose and a vented engine deck.
-        for side in [-1,1]:
-            m.block('dark',[side*.574,-.185,l+.019],[.435,.232,.052],axis=2,angle=-side*.125,roundness=.31)
-            for j in range(3):
-                m.block('carbon',[side*.578,-.12-.052*j,l+.05],[.35,.016,.017],angle=.28)
-            m.block('paint',[side*.341,-.19,l+.058],[.065,.296,.064],axis=2,angle=side*.24)
-            for j in range(5):
-                z=-l+.30+.102*j
-                m.pipe('carbon',[hood(side*u,z)+[0,.017,0] for u in np.linspace(.10,.59,12)],.031)
-            if index==3:
-                for j in range(4):
-                    m.block('carbon',[side*(.15+j*.106),-.328,-l-.032],[.025,.173,.243],angle=.22)
-                m.pipe('dark',[hood(side*.209,z)+[0,.008,0] for z in np.linspace(l-.06,l-.909,14)],.011)
-    else:
-        if index==1:
-            for s in [-1,1]:
-                # Touring twin stripes, interrupted by windows.
-                for a,b in [(1.02,l-.018),(-l+.12,-1.39)]:
-                    m.grid('dark',[[hood(u*s,z)+[0,.006,0] for u in (.041,.126)] for z in np.linspace(a,b,20)],flip=s<0)
-        for s in [-1,1]:
-            m.block('carbon',[s*.637,-.11,l+.018],[.194,.077,.051],roundness=.46)
-            m.block('led',[s*.635,-.11,l+.044],[.132,.015,.013])
-    m.block('dark',[0,.099,-l],[w*1.76,.207,.066],roundness=.37)
-    m.block('shadow',[0,-.407,0],[w*1.48,.015,l*1.94])
-    for s in [-1,1]:
-        for k in range(2):
-            x=s*(.56+.139*k)
-            m.block('alloy',[x,-.248,-l-.019],[.128,.102,.124],roundness=.92)
-            m.block('shadow',[x,-.246,-l-.063],[.104,.079,.060],roundness=.95)
-        if index==1:
-            for q in [.407,.651]:
-                m.block('lens',[s*q,.122,-l-.038],[.188,.150,.032],roundness=.98)
-                a=np.linspace(0,2*pi,29)
-                m.pipe("stop",np.array([s*q+.067*sin(a),.122+.051*cos(a),-.061-l+0*a]).T,.013)
+def patch(m,P,matfn,centre=(0,-.05,0)):
+    """Add a (rows, cols, 3) grid, choosing a material per quad and orienting
+    faces away from the body centre (majority vote per material group)."""
+    P=np.asarray(P,float)
+    rows,cols,_=P.shape
+    flat=P.reshape(-1,3)
+    groups={}
+    for a in range(rows-1):
+        for b in range(cols-1):
+            mat=matfn(a,b)
+            if mat is None: continue
+            i=a*cols+b; j=i+1
+            groups.setdefault(mat,[]).extend([[i,i+cols,j],[j,i+cols,j+cols]])
+    c=np.array(centre)
+    for mat,f in groups.items():
+        f=np.array(f)
+        a,b,d=flat[f].transpose(1,0,2)
+        n=np.cross(b-a,d-a)
+        vote=np.sum(np.einsum('ij,ij->i',n,(a+b+d)/3-c))
+        m.add(mat,flat,f,flip=vote<0)
+
+class Body:
+    """One continuous lofted skin. A cross-section at station z runs from the
+    bottom centre (u=0) out under the rocker, up the side, over the shoulder,
+    across the deck, up the side glass and over the roof to the top centre (u=6).
+    Bands: 0 floor, 1 rocker, 2 upper side, 3 deck, 4 side glass, 5 roof."""
+    def __init__(s,d):
+        s.d=d
+        s.l,s.hw,s.ax=d['L']/2,d['W']/2,d['B']/2
+        f=lambda pts:curve([(a*s.l,h+GROUND) for a,h in pts])
+        s.D,s.S,s.Y=f(d['D']),f(d['S']),f(d['Y'])
+        s.P=curve([(a*s.l,r*s.hw) for a,r in d['P']])
+        s.zw,s.za,s.zc,s.zb,s.zq=[d[k]*s.l for k in ('zw','za','zc','zb','zq')]
+        roof=d['roof']+GROUND
+        s.C=curve([(s.zb,float(s.D(s.zb))),(s.zc,roof-.018),((s.zc+s.za)/2,roof),
+                   (s.za,roof-.024),(s.zw,float(s.D(s.zw)))])
+    def sec(s,z):
+        z=float(np.clip(z,-s.l,s.l))
+        D,S,Y,xm=float(s.D(z)),float(s.S(z)),float(s.Y(z)),float(s.P(z))
+        gh=max(0.,float(s.C(z))-D) if s.zb<z<s.zw else 0.
+        xsh=s.d['sh']*xm
+        taper=1-.12*float(np.clip((s.zc-z)/(s.zc-s.zb),0,1))-.04*float(np.clip((z-s.za)/(s.zw-s.za),0,1))
+        g0=min(s.d['g0']*s.hw*taper,xsh-.06)
+        g1=min(s.d['g1']*s.hw*taper,g0-.06)
+        ym=min(max(s.d['ym']+GROUND,Y+.09),S-.14)
+        return dict(D=D,S=S,Y=Y,xm=xm,xsh=xsh,g0=g0,g1=g1,gh=gh,ym=ym,xr=xm-.08)
+    def raw(s,z,u,q):
+        band=min(int(u),5); t=u-band
+        th=t*pi/2
+        deck=lambda x:q['S']+(q['D']-q['S'])*(1-(x/q['xsh'])**2)
+        clamp=False
+        if band==0:
+            x,y=q['xr']*t,q['Y']
+        elif band==1:
+            p=2/2.8
+            x=q['xr']+(q['xm']-q['xr'])*sin(th)**p
+            y=q['ym']-(q['ym']-q['Y'])*cos(th)**p
+        elif band==2:
+            p=2/2.5
+            x=q['xsh']+(q['xm']-q['xsh'])*cos(th)**p
+            y=q['ym']+(q['S']-q['ym'])*sin(th)**p
+        elif band==3:
+            x=q['xsh']+(q['g0']-q['xsh'])*t; y=deck(x)
+        elif band==4:
+            x=q['g0']+(q['g1']-q['g0'])*t; y=deck(x)+q['gh']*(t+.16*t*(1-t))
         else:
-            inner=[.14,.20,.32,.035][index]
-            for i in range(2):
-                m.pipe('stop',[[s*x,.146-.05*i+.034*(x/.79)**4,-l-.042] for x in np.linspace(inner+i*.135,.784,14)],.014)
-        m.block('carbon',[s*.84,-.265,-l+.072],[.038,.22,.239])
-        if index in (1,3):
-            m.block('carbon',[s*.55,rear+.105,-l+.15],[.036,.29,.095],angle=.2)
-            m.block('paint',[s*w*.981,rear+.256,-l+.09],[.044,.126,.303],angle=.14)
-    if index in (1,3):m.block('carbon',[0,rear+.241,-l+.097],[w*1.96,.046,.27],angle=.12)
-    else:m.block('carbon',[0,rear+.033,-l+.04],[w*1.56,.043,.119],angle=.24)
-    # Coupe glasshouse. A continuous greenhouse is cut into three glass areas
-    # by independent A, B and C pillars with a thin painted roof and inset seals.
-    ra=[1.17,1.26,1.28,1.30][index]
-    fr=[1.21,1.23,1.18,1.08][index]
-    canopy=curve([(-ra,.34),(-.69,top-.111),(-.415,top-.032),(-.10,top),(.28,top-.019),(.495,top-.069),(fr,.238)])
-    def glass(u,z):
-        q=(z+ra)/(ra+fr)
-        ww=w*(.662+.118*sin(pi*q))
-        basey=.296-.096*q
-        height=max(.025,canopy(z)-basey)
-        x=ww*(u*.83+.17*u**7)
-        y=basey+height*(1-.062*u*u-.938*u**12)
-        return np.array([x,y,z+cab+.113*u*u*(1-2*q)])
-    gzs=np.linspace(-ra,fr,44)
-    m.grid('glass',[[glass(u,z) for u in np.linspace(-1,1,43)] for z in gzs])
-    m.grid('paint' if index in (0,1) else 'carbon',[[glass(u,z)+[0,.012,0] for u in np.linspace(-.819,.819,25)] for z in np.linspace(-.47,.422,21)])
-    for s in [-1,1]:
-        for z0,z1,spread in [(-.43,-ra+.13,.093),(.374,fr-.115,.026)]:
-            pts=[]
-            for t in np.linspace(0,1,18):
-                z=z0+(z1-z0)*t
-                pts.append([glass(s*(.797+.196*t),z+offset)+[s*.006,.012,0] for offset in np.linspace(-spread,spread,5)])
-            m.grid('paint',pts,flip=s>0)
-        m.pipe('dark',[glass(s*u,-.238)+[s*.008,.004,0] for u in np.linspace(.835,1,14)],.022)
-        m.pipe('paint',[glass(s*.823,z)+[s*.002,.015,0] for z in np.linspace(-.48,.445,20)],.018)
-    m.save('Body_'+name)
+            x=q['g1']*(1-t); y=deck(x)+q['gh']
+        # Arch cut only over the tyre; the floor and a low bonnet stay intact.
+        if band<=2 and x>s.hw-.135-.17:
+            for a in (s.ax,-s.ax):
+                dz=z-a
+                if abs(dz)<ARCH:
+                    ya=WHEEL_Y+math.sqrt(ARCH*ARCH-dz*dz)
+                    if y<ya: y,clamp=ya,True
+        return x,y,clamp
+    def lean(s,sign,x,y):
+        if sign>0: yn,a=s.d['nose']+GROUND,s.d['lean']
+        else: yn,a=float(s.Y(-s.l))+GROUND*0+.22,.06
+        return a*min(1.,((y-yn)/.42)**2)+.15*(x/s.hw)**4
+    def shape(s,x,y,z):
+        E=.55
+        for sign in (1,-1):
+            k=(sign*z-(s.l-E))/E
+            if k>0:
+                k=min(k,1.)
+                x*=1-.07*k*k
+                z-=sign*k*k*s.lean(sign,x,y)
+        return x,y,z
+    def at(s,z,u,side=1):
+        x,y,_=s.raw(z,u,s.sec(z))
+        x,y,z=s.shape(x,y,z)
+        return np.array([side*x,y,z])
+    def normal(s,z,u,side=1):
+        a=s.at(z+.01,u,side)-s.at(z-.01,u,side)
+        b=s.at(z,min(u+.01,6),side)-s.at(z,max(u-.01,0),side)
+        n=norm(np.cross(a,b))
+        return n if np.dot(n,s.at(z,u,side)-[0,-.05,0])>0 else -n
+    def cap_at(s,sign,u,t,side=1):
+        z=sign*s.l
+        x,y,_=s.raw(z,u,s.sec(z))
+        x,y,z=s.shape(x*(1-t),y,z)
+        return np.array([side*x,y,z])
+
+US=np.concatenate([b+np.linspace(0,1,n)[:-1] for b,n in ((0,4),(1,9),(2,10),(3,7),(4,7),(5,8))]+[[6.]])
+
+def sculpt(d):
+    MATS['paint']=(d['paint'],.2,.5)
+    m=Mesh()
+    b=Body(d)
+    l,ax,hw=b.l,b.ax,b.hw
+    zs=np.concatenate([np.linspace(-l,l,110),
+        *[a+ARCH*sin(np.linspace(-pi/2,pi/2,25)) for a in (-ax,ax)],
+        l-.55*np.linspace(0,1,14)**2,-l+.55*np.linspace(0,1,14)**2,
+        [b.zw,b.za,b.zc,b.zb,b.zq]])
+    zs=np.unique(np.round(np.clip(zs,-l,l),5))
+    secs=[b.sec(z) for z in zs]
+    for side in (1,-1):
+        P=np.zeros((len(zs),len(US),3)); Cl=np.zeros((len(zs),len(US)),bool)
+        for i,z in enumerate(zs):
+            for j,u in enumerate(US):
+                x,y,c=b.raw(z,u,secs[i])
+                x,y,z2=b.shape(x,y,z)
+                P[i,j]=[side*x,y,z2]; Cl[i,j]=c
+        def mat(i,j):
+            if Cl[i,j] and Cl[i+1,j] and Cl[i,j+1] and Cl[i+1,j+1]: return 'shadow'
+            band=int(US[j]); z=(zs[i]+zs[i+1])/2
+            gh=min(secs[i]['gh'],secs[i+1]['gh'])
+            if band==0: return 'shadow'
+            if band==4: return 'glass' if (b.zq<z<b.zw and gh>.05) else 'paint'
+            if band==5:
+                if gh>.012 and (z>b.za or z<b.zc): return 'glass'
+                return d['roofmat'] if gh>.012 else 'paint'
+            return 'paint'
+        patch(m,P,mat)
+        for sign in (1,-1):
+            cap=[[b.cap_at(sign,u,t,side) for t in np.linspace(0,1,8)] for u in US]
+            patch(m,cap,lambda i,j:'shadow' if US[i]<1 else 'paint')
+
+    def decal(mat,z0,z1,ur,side,off=.004,nz=14,nu=6):
+        g=[]
+        for t in np.linspace(0,1,nz):
+            z=z0+(z1-z0)*t
+            u0,u1=ur(t)
+            g.append([b.at(z,u,side)+b.normal(z,u,side)*off for u in np.linspace(u0,u1,nu)])
+        patch(m,g,lambda i,j:mat)
+        return g
+    def capdecal(mat,sign,u0,u1,t0,t1,side,off=.005,nu=8,nt=8):
+        g=[[b.cap_at(sign,u,t,side)+[0,0,sign*off] for t in np.linspace(t0,t1,nt)] for u in np.linspace(u0,u1,nu)]
+        patch(m,g,lambda i,j:mat)
+    def line(mat,pts,r):
+        m.pipe(mat,np.array(pts),r,segments=6)
+
+    mid=d['mid']
+    for side in (1,-1):
+        # Headlights wrap the front corner: a swept lens over the wing that
+        # continues across the top of the fascia, with an LED signature line.
+        z0,z1=l-(.50 if mid else .40),l
+        lo,hi=(2.62,3.62) if mid else (2.42,3.55)
+        lu=lambda t:(lo+.45*(1-t)**2,hi-.12*(1-t))
+        decal('dark',z0,z1,lu,side,off=.005)
+        capdecal('dark',1,lo,hi,0,.30 if mid else .34,side,off=.005,nu=8,nt=6)
+        sig=[b.at(z0+(z1-z0)*t,lu(t)[0]+.12,side)+b.normal(z0+(z1-z0)*t,lu(t)[0]+.12,side)*.010 for t in np.linspace(.1,1,10)]
+        sig+=[b.cap_at(1,lo+.12,t,side)+[0,0,.011] for t in np.linspace(.02,.30 if mid else .34,6)]
+        line('led',sig,.009)
+        for t in (.10,.22):
+            c=b.cap_at(1,(lo+hi)/2+.12,t,side)+[0,0,.012]
+            m.block('chrome',c,[.075,.055,.02],roundness=.9)
+            m.block('led',c+[0,0,.008],[.045,.035,.008],roundness=.9)
+        if not mid:
+            # Upper grille between the lamps on the front-engined cars.
+            capdecal('shadow',1,2.05,2.5,.42,1,side,off=.005,nu=4,nt=8)
+        # Lower intakes on the nose and the carbon splitter.
+        capdecal('shadow',1,.55,1.75,.08,.62 if mid else .5,side)
+        capdecal('shadow',1,.35,.9,.62 if mid else .5,1,side)
+        # Tail light bar across the rear face and onto the deck edge.
+        capdecal('stop',-1,2.62,2.95,0,.97,side,off=.006,nu=4,nt=14)
+        decal('stop',-l+.003,-l+.10,lambda t:(2.62,2.98),side,off=.006,nz=4,nu=4)
+        capdecal('shadow',-1,.45,1.45,.12,1,side)
+        # Door shut lines, handle and sill.
+        zf=ax-ARCH-.10; zr=zf-(1.05 if mid else 1.18)
+        for z in (zf,zr):
+            line('dark',[b.at(z,u,side)+b.normal(z,u,side)*.0015 for u in np.linspace(1.35,4.0,14)],.0035)
+        line('dark',[b.at(z,1.35,side)+b.normal(z,1.35,side)*.0015 for z in np.linspace(zr,zf,12)],.0035)
+        hz=zr+.18; hp=b.at(hz,2.78,side)+b.normal(hz,2.78,side)*.006
+        m.block('dark',hp,[.016,.022,.15],roundness=.6)
+        decal('carbon',-ax+ARCH+.06,ax-ARCH-.06,lambda t:(1.02,1.42),side,off=.005,nz=6,nu=4)
+        # Window trim: belt, roof rail / A-pillar and the rear edge of the glass.
+        line('dark',[b.at(z,4.0,side)+b.normal(z,4.0,side)*.004 for z in np.linspace(b.zq,b.zw-.02,24)],.007)
+        zr_=np.linspace(b.zb+.02,b.zw-.01,40)
+        line('paint' if d['roofmat']=='paint' else 'carbon',[b.at(z,5.0,side)+b.normal(z,5.0,side)*.006 for z in zr_],.022)
+        line('dark',[b.at(b.zq,u,side)+b.normal(b.zq,u,side)*.004 for u in np.linspace(4.0,5.0,8)],.01)
+        # Mirror on a short stalk at the base of the A-pillar.
+        mz=b.zw-.20
+        base=b.at(mz,4.05,side)
+        head=base+[side*.17,.085,0]
+        line('dark',[base,base+[side*.08,.05,0],head],.015)
+        m.block('paint',head+[side*.02,0,0],[.15,.085,.11],roundness=.45)
+        m.block('chrome',head+[side*.02,0,-.058],[.12,.065,.01],roundness=.4)
+        if mid:
+            # Side intake ahead of the rear wheel feeding the engine.
+            decal('shadow',-ax+ARCH+.05,-ax+ARCH+.62,lambda t:(2.05+.25*(1-t),2.85),side,off=.004,nz=10,nu=6)
+            for j in range(4):
+                u=2.25+.15*j
+                line('carbon',[b.at(z,u,side)+b.normal(z,u,side)*.008 for z in np.linspace(-ax+ARCH+.1,-ax+ARCH+.55,6)],.006)
+        else:
+            # Front fender vent behind the wheel arch.
+            decal('dark',ax-ARCH-.24,ax-ARCH-.06,lambda t:(2.35,2.62),side,off=.004,nz=5,nu=4)
+    # Grille bars across the lower intake.
+    for y in (.25,.31,.37):
+        yy=y+GROUND
+        pts=[]
+        for x in np.linspace(-hw*.6,hw*.6,13):
+            zf_=l-b.lean(1,abs(x),yy)*1.0-.005
+            pts.append([x,yy,zf_])
+        line('carbon',pts,.006)
+    # Splitter, diffuser, exhausts.
+    yb=float(b.Y(l))+.0
+    m.block('carbon',[0,float(b.Y(l*.97))-.015,l-.08],[hw*1.85,.025,.32],roundness=.35)
+    ry=float(b.Y(-l*.97))
+    m.block('carbon',[0,ry+.02,-l+.25],[hw*1.4,.05,.5],roundness=.4)
+    for k in range(-3,4):
+        m.block('carbon',[k*.17,ry-.02,-l+.2],[.012,.1,.42],roundness=.5)
+    pipes=[-.14,.14] if mid else [-.62,-.48,.48,.62]
+    for x in pipes:
+        a=np.linspace(0,2*pi,25)
+        ey=ry+.10
+        c=[[x+.045*cos(t),ey+.045*sin(t),-l-.01] for t in a]
+        z_back=float(b.cap_at(-1,1.2,0)[2])
+        line('chrome',[[p[0],p[1],z_back-.02] for p in c],.009)
+        m.block('shadow',[x,ey,z_back-.015],[.08,.08,.02],roundness=.95)
+    if d['wing']:
+        # Rear wing: cambered blade, endplates and two swan-neck stands.
+        chord,span=.34,d['W']*.86
+        wz=-l+.30; wy=float(b.D(-l+.3))+.30
+        prof=[]
+        for t in np.linspace(0,2*pi,24,endpoint=False):
+            zz=-chord/2*cos(t); yy=.022*sin(t)+.03*(1-(2*zz/chord)**2)
+            prof.append((zz,yy))
+        grid=[[[x,wy+yy+.06*zz,wz+zz] for zz,yy in prof] for x in np.linspace(-span/2,span/2,12)]
+        m.grid('carbon',grid,wrap=True)
+        for s_ in (-1,1):
+            m.block('carbon',[s_*span/2,wy-.02,wz],[.014,.2,chord*1.15],roundness=.5)
+            line('carbon',[b.at(wz+.15,3.6,s_)+[0,-.01,0],[s_*hw*.42,wy-.08,wz+.1],[s_*hw*.42,wy,wz]],.016)
+    m.save('Body_'+d['id'])
+
 
 def wheel():
     m=Mesh()
@@ -362,5 +486,7 @@ def wheel():
     lathe('dark',[(-.118,.234),(.118,.234)],44)
     m.save('Wheel')
 if __name__=='__main__':
-    for i,c in enumerate(CARS):coupe(i,c)
-    wheel()
+    only=[a for a in sys.argv[1:] if not a.startswith('--')]
+    for c in CARS:
+        if not only or c['id'] in only: sculpt(c)
+    if not only: wheel()

@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Apex Ridge web build. No bundler: open index.html through any static server.",
   "scripts": {
-    "test": "node tests/drive.test.mjs",
+    "test": "node tests/drive.test.mjs && node tests/race.test.mjs",
     "serve": "npx --yes http-server@14.1.1 . -p 8173 -c-1"
   },
   "devDependencies": {

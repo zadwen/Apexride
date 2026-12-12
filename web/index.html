@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#070b14">
-  <meta name="description" content="Apex Ridge: a three-lap time trial on a 1,007 m mountain circuit. Web version.">
+  <meta name="description" content="Apex Ridge: race seven rivals on a 2.47 km mountain circuit in changing weather. Web version.">
   <title>Apex Ridge</title>
-  <meta name="claude:search" content="A 3D racing game: pick one of four original sports cars in a garage, then drive a three-lap time trial on a mountain circuit. Keyboard, touch pedals or gamepad; chase camera, HUD with lap times, speed, gear and rev bar. Similar to arcade-sim time-attack racers.">
+  <meta name="claude:search" content="A 3D sim-cade racing game: pick one of four original sports cars, then race seven AI rivals over three laps of a mountain circuit, with rain and changing weather, nitro boost and drift scoring, or run a solo time trial. Keyboard, touch pedals or gamepad; chase and bumper cameras, HUD with position, lap times, speed, gear, nitro and drift score. Similar to console-style circuit racers.">
 
   <link rel="icon" type="image/png" href="assets/icon.png">
   <link rel="apple-touch-icon" href="assets/icon.png">
@@ -59,11 +59,19 @@
     <div id="cards" class="cards"></div>
     <footer class="bottombar">
       <div class="trackinfo">
-        <b>RIDGE CIRCUIT  /  3 LAPS</b>
-        <span id="best">TIME TRIAL • 1.007 KM</span>
+        <b>RIDGE CIRCUIT  /  3 LAPS  /  2.47 KM</b>
+        <span id="best">NO BEST TIME YET</span>
       </div>
-      <p class="keys">Keys: ←→ / A D steer · ↑ / W gas · ↓ / S brake · Space drift · R recover · Esc pause · Q E switch car</p>
-      <button id="start" class="go">START TRIAL <span>⚑</span></button>
+      <div class="setup">
+        <div class="seg" role="group" aria-label="Mode">
+          <button class="mode" data-mode="race">RACE</button>
+          <button class="mode" data-mode="trial">TIME TRIAL</button>
+        </div>
+        <button class="chip assists" title="Driver assists: traction, ABS, stability and drift guard">ASSISTS SPORT</button>
+        <button class="chip weather" title="Weather">WEATHER CHANGING</button>
+      </div>
+      <p class="keys">←→ / A D steer · ↑ / W gas · ↓ / S brake · Space handbrake · Shift / N nitro · C camera · R recover · Esc pause</p>
+      <button id="start" class="go">START RACE <span>⚑</span></button>
     </footer>
   </section>
 
@@ -90,6 +98,17 @@
       </div>
       <div id="h-warn" class="warn" hidden>LOW GRIP</div>
     </div>
+    <div class="side">
+      <div id="h-pos" class="pos" hidden><b>P1</b><small>/8</small></div>
+      <ol id="h-board" class="board" hidden></ol>
+      <div id="h-weather" class="wx">CLEAR</div>
+    </div>
+    <div class="meters">
+      <div class="nitro"><small>NITRO</small><div id="h-nitro" class="bar"><i></i></div></div>
+      <div id="h-drift" class="drift" hidden><b id="h-drift-n">0</b><small id="h-drift-x">DRIFT ×1</small></div>
+      <div id="h-toast" class="toast" hidden></div>
+    </div>
+    <div id="h-lights" class="lights" hidden><i></i><i></i><i></i><i></i><i></i></div>
     <div id="h-count" class="countdown" hidden>3</div>
     <div class="touch">
       <div class="pad">
@@ -97,7 +116,8 @@
         <button data-hold="right" aria-label="Steer right">›<small>RIGHT</small></button>
       </div>
       <div class="pad">
-        <button data-hold="drift" aria-label="Drift">Ⓟ<small>DRIFT</small></button>
+        <button data-hold="boost" class="nos" aria-label="Nitro">»<small>NOS</small></button>
+        <button data-hold="drift" aria-label="Handbrake">Ⓟ<small>DRIFT</small></button>
         <button data-hold="brake" aria-label="Brake">–<small>BRAKE</small></button>
         <button data-hold="gas" class="gas" aria-label="Gas">˄<small>GAS</small></button>
       </div>
@@ -110,8 +130,10 @@
       <p class="eyebrow">01   /   RIDGE CIRCUIT</p>
       <h2 id="p-title">PAUSED</h2>
       <p id="p-total" class="accent-lime big" hidden></p>
+      <ol id="p-results" class="results" hidden></ol>
       <ul id="p-splits"></ul>
-      <p id="p-info">TIME TRIAL  /  3 LAPS  /  1007 M</p>
+      <p id="p-drift"></p>
+      <p id="p-info">RACE  /  3 LAPS  /  2.47 KM</p>
       <p id="p-best"></p>
       <div id="p-options" class="row">
         <button class="chip quality">HIGH 60</button>

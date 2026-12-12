@@ -19,7 +19,21 @@ export function preloadCars(garage) {
   return Promise.all([load(`assets/cars/Wheel${EXT}`), ...garage.map((c) => load(`assets/cars/Body_${c.id}${EXT}`))]);
 }
 
+// A zero-length normal becomes NaN in the shader, and bloom spreads a single
+// NaN pixel over the whole frame. Replace any with straight up.
+const sanitized = new WeakSet();
+function sanitizeNormals(geometry) {
+  const n = geometry.attributes.normal;
+  if (!n || sanitized.has(geometry)) return;
+  sanitized.add(geometry);
+  for (let i = 0; i < n.count; i++) {
+    const x = n.getX(i), y = n.getY(i), z = n.getZ(i);
+    if (!(x * x + y * y + z * z > 1e-8)) n.setXYZ(i, 0, 1, 0);
+  }
+}
+
 function finish(mesh, spec, lamps) {
+  sanitizeNormals(mesh.geometry);
   mesh.castShadow = true;
   mesh.receiveShadow = false;
   const name = mesh.material?.name || mesh.name;
@@ -42,6 +56,7 @@ function finish(mesh, spec, lamps) {
       break;
     case 'led':
       m = new THREE.MeshStandardMaterial({ color: 0xe6faff, roughness: 0.15, emissive: 0xe6faff, emissiveIntensity: 2.7 });
+      lamps.leds?.push(m);
       break;
     default:
       m = src.clone();
@@ -83,9 +98,11 @@ function blobTexture() {
   return new THREE.CanvasTexture(c);
 }
 
-export async function buildCar(spec, { shadows = true } = {}) {
+export async function buildCar(spec, { shadows = true, paint } = {}) {
   const [wheelSrc, bodySrc] = await Promise.all([load(`assets/cars/Wheel${EXT}`), load(`assets/cars/Body_${spec.id}${EXT}`)]);
   const lamps = [];
+  lamps.leds = [];
+  if (paint !== undefined) spec = { ...spec, paint };
   const chassis = new THREE.Group();
   const shell = new THREE.Group();
   chassis.add(shell);
@@ -118,9 +135,30 @@ export async function buildCar(spec, { shadows = true } = {}) {
   blob.rotation.x = -Math.PI / 2;
   blob.renderOrder = 2;
 
+  // Nitrous flames from the exhausts (same positions as the bodyshop pipes).
+  const mid = spec.kind !== 'GT';
+  const flames = new THREE.Group();
+  const outer = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+  const core = new THREE.MeshBasicMaterial({ color: 0x6fa8ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+  const cone = new THREE.ConeGeometry(0.06, 0.5, 10, 1, true); cone.rotateX(-Math.PI / 2); cone.translate(0, 0, -0.25);
+  const inner = new THREE.ConeGeometry(0.03, 0.22, 8, 1, true); inner.rotateX(-Math.PI / 2); inner.translate(0, 0, -0.11);
+  for (const x of mid ? [-0.14, 0.14] : [-0.55, 0.55]) {
+    const f = new THREE.Group(); f.position.set(x, -0.2, -spec.length / 2 - 0.04);
+    f.add(new THREE.Mesh(cone, outer), new THREE.Mesh(inner, core));
+    flames.add(f);
+  }
+  flames.visible = false;
+  shell.add(flames);
+
   return {
-    spec, chassis, shell, hubs, blob, lamps,
+    spec, chassis, shell, hubs, blob, lamps, flames,
     setBrake(level) { for (const l of lamps) l.emissiveIntensity = 0.63 + 3.8 * level; },
+    setLights(dark) { for (const l of lamps.leds) l.emissiveIntensity = 2.7 + 5 * dark; },
+    setFlames(on, pop = 0) {
+      const show = on || pop > 0;
+      flames.visible = show;
+      if (show) for (const f of flames.children) f.scale.set(1, 1, (on ? 1 : 0.45) * (0.7 + Math.random() * 0.6));
+    },
     apply(pose) {
       chassis.position.set(pose.x, pose.y + RIDE_HEIGHT, pose.z);
       chassis.rotation.set(pose.pitch, pose.yaw, 0, 'YXZ');
@@ -137,39 +175,51 @@ export async function buildCar(spec, { shadows = true } = {}) {
   };
 }
 
-// Pool of soft smoke puffs emitted behind the rear tires.
+// Pool of soft puffs: tyre smoke (thick and lingering in drifts), dust off the
+// grass and rain spray. Each emitter keeps its own fractional carry.
+export const PUFF = {
+  smoke: { life: 1.6, grow: 4.2, start: 0.7, alpha: 0.5, rise: 0.7, spread: 1.4 },
+  dust:  { life: 0.9, grow: 2.4, start: 0.5, alpha: 0.45, rise: 0.9, spread: 1.6 },
+  spray: { life: 0.55, grow: 2.6, start: 0.6, alpha: 0.28, rise: 0.4, spread: 1.0 },
+};
 export class Smoke {
-  constructor(scene) {
+  constructor(scene, size = 260) {
     const c = document.createElement('canvas');
-    c.width = c.height = 48;
+    c.width = c.height = 64;
     const x = c.getContext('2d');
-    for (let i = 0; i < 21; i++) { x.fillStyle = 'rgba(255,255,255,0.08)'; x.beginPath(); x.arc(24, 24, 24 - i, 0, Math.PI * 2); x.fill(); }
+    const g = x.createRadialGradient(32, 32, 2, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.5, 'rgba(255,255,255,0.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64);
     const tex = new THREE.CanvasTexture(c);
     this.items = [];
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < size; i++) {
       const m = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0 });
       const s = new THREE.Sprite(m);
       s.visible = false;
       scene.add(s);
-      this.items.push({ s, life: 0, max: 1, vx: 0, vy: 0, vz: 0 });
+      this.items.push({ s, life: 0, max: 1, vx: 0, vy: 0, vz: 0, kind: PUFF.smoke });
     }
     this.next = 0;
-    this.carry = 0;
+    this.carry = new Map();
   }
-  emit(rate, dt, origins, color) {
-    this.carry += rate * dt;
-    while (this.carry >= 1) {
-      this.carry -= 1;
+  emit(rate, dt, origins, color, kind = PUFF.smoke, key = 'p', drift = null) {
+    let carry = (this.carry.get(key) || 0) + rate * dt;
+    while (carry >= 1) {
+      carry -= 1;
       for (const o of origins) {
         const p = this.items[this.next];
         this.next = (this.next + 1) % this.items.length;
         p.s.position.copy(o);
-        p.life = p.max = 0.45 + Math.random() * 0.25;
-        p.vx = (Math.random() - 0.5) * 1.6; p.vy = 0.8 + Math.random() * 0.8; p.vz = (Math.random() - 0.5) * 1.6;
+        p.kind = kind;
+        p.life = p.max = kind.life * (0.75 + Math.random() * 0.5);
+        p.vx = (Math.random() - 0.5) * kind.spread + (drift ? drift.x * 0.25 : 0);
+        p.vy = kind.rise * (0.6 + Math.random() * 0.8);
+        p.vz = (Math.random() - 0.5) * kind.spread + (drift ? drift.z * 0.25 : 0);
         p.s.material.color.set(color);
         p.s.visible = true;
       }
     }
+    this.carry.set(key, carry);
   }
   update(dt) {
     for (const p of this.items) {
@@ -177,10 +227,12 @@ export class Smoke {
       p.life -= dt;
       if (p.life <= 0) { p.s.visible = false; continue; }
       const k = 1 - p.life / p.max;
+      const drag = Math.exp(-2.2 * dt);
+      p.vx *= drag; p.vz *= drag;
       p.s.position.x += p.vx * dt; p.s.position.y += p.vy * dt; p.s.position.z += p.vz * dt;
-      p.s.scale.setScalar(0.5 + k * 1.8);
-      p.s.material.opacity = 0.43 * (1 - k);
+      p.s.scale.setScalar(p.kind.start + k * p.kind.grow);
+      p.s.material.opacity = p.kind.alpha * (1 - k) * Math.min(1, k * 8);
     }
   }
-  clear() { for (const p of this.items) p.s.visible = false; this.carry = 0; }
+  clear() { for (const p of this.items) p.s.visible = false; this.carry.clear(); }
 }

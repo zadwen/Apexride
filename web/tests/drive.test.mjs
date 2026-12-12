@@ -16,7 +16,7 @@ for (const spec of GARAGE) {
   const timing = new Timing();
   let t = 0, maxOff = 0, maxRoll = 0, maxPitch = 0, jerk = 0, top = 0, prevPitch = 0, prevRoll = 0, prevDP = 0, prevDR = 0;
   let finished = false;
-  while (t < 300 && !finished) {
+  while (t < 600 && !finished) {
     const input = autopilot(v);
     v.step(input, STEP);
     t += STEP; timing.elapsed += STEP;
@@ -33,26 +33,34 @@ for (const spec of GARAGE) {
     prevPitch = v.att.pitch; prevRoll = v.att.roll; prevDP = dP; prevDR = dR;
   }
   console.log(`${spec.name.padEnd(12)} ${finished ? 'laps ' + timing.splits.map((s) => s.toFixed(2)).join(' / ') : 'DNF'}  top ${(top * 3.6).toFixed(0)} km/h  max offset ${maxOff.toFixed(2)} m  roll ${(maxRoll * 57.3).toFixed(2)} deg  pitch ${(maxPitch * 57.3).toFixed(2)} deg  jerk ${jerk.toExponential(1)}`);
-  check(finished, `${spec.name}: did not finish 3 laps in 300 s`);
+  check(finished, `${spec.name}: did not finish 3 laps in 600 s`);
   check(maxOff < RAIL, `${spec.name}: left the barriers (${maxOff.toFixed(2)} m)`);
   check(maxRoll < 0.09 && maxPitch < 0.09, `${spec.name}: body attitude too large`);
   check(jerk < 2e-4, `${spec.name}: attitude jitter ${jerk}`);
   check(top * 3.6 > 120, `${spec.name}: never exceeded 120 km/h`);
-  if (finished) check(timing.splits[2] > 25 && timing.splits[2] < 75, `${spec.name}: implausible lap ${timing.splits[2]}`);
+  if (finished) check(timing.splits[2] > 60 && timing.splits[2] < 160, `${spec.name}: implausible lap ${timing.splits[2]}`);
 }
 
 // Drift: holding drift mid-corner must raise the slip angle without spinning out forever.
 {
   const v = new Vehicle(GARAGE[3], track);
-  for (let k = 0; k < 120 * 8; k++) v.step(autopilot(v), STEP);
+  // Drive until a proper corner is coming up, then tap Drift at turn-in.
+  for (let k = 0; k < 120 * 6; k++) v.step(autopilot(v), STEP);
+  for (let k = 0; k < 120 * 60 && Math.abs(track.curvature[track.wrap(v.index + 12)]) < 1 / 70; k++) v.step(autopilot(v), STEP);
   let peak = 0;
   // A brief tap at turn-in, as the README describes, then drive on.
-  for (let k = 0; k < 120 * 0.6; k++) { const c = autopilot(v); c.drift = true; c.gas = 1; v.step(c, STEP); peak = Math.max(peak, Math.abs(v.dyn.slip)); }
-  for (let k = 0; k < 120 * 4; k++) { v.step(autopilot(v), STEP); peak = Math.max(peak, Math.abs(v.dyn.slip)); }
+  // Turn in, tap the handbrake, then countersteer on the throttle (Sport assists).
+  const dir = Math.sign(track.curvature[track.wrap(v.index + 12)]);
+  for (let k = 0; k < 120 * 2.2; k++) {
+    const steer = k < 120 * 0.35 ? dir : Math.max(-1, Math.min(1, v.beta * 2.2 + dir * 0.25));
+    v.step({ steer, gas: k < 120 * 0.35 ? 0.6 : 1, brake: 0, drift: k < 120 * 0.4 }, STEP);
+    peak = Math.max(peak, Math.abs(v.beta));
+  }
+  for (let k = 0; k < 120 * 4; k++) v.step(autopilot(v), STEP);
   const fwd = v.forwardSpeed;
   console.log(`Drift test    peak slip ${(peak * 57.3).toFixed(1)} deg, recovered forward speed ${(fwd * 3.6).toFixed(0)} km/h`);
-  check(peak > 0.06, 'drift did not loosen the rear');
-  check(peak < 0.8, 'a 0.6 s drift tap spun the car');
+  check(peak > 0.26, 'drift did not get past 15 deg');
+  check(peak < 1.0, 'the drift turned into a spin');
   check(fwd > 8, 'car did not recover from the drift');
 }
 
