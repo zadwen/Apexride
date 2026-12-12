@@ -4,7 +4,7 @@ A native 3D time-trial racer for iPhone and iPad. Drive a rear-wheel-drive coupe
 
 **iOS 17+** · **SwiftUI** · **SceneKit** · **GameController** · **AVFoundation**
 
-The game generates its car, circuit and sounds locally. No external asset downloads or game accounts are required. The first Apple SDK build and on-device performance tests are pending.
+The game generates its car, circuit and sounds locally. No external asset downloads or game accounts are required. Xcode 16.4 compiled the arm64 release build and the lap timing tests passed. On-device performance is unverified.
 
 ## Build an unsigned IPA
 
@@ -40,7 +40,7 @@ The chassis weighs 1,320 kg. Initial thrust is 9,200 N divided across both rear 
 
 High requests 60 fps, 2x MSAA, at most 2x screen scale and a 1024 shadow map. Eco requests 30 fps at up to 1.25x scale without MSAA or shadows. Eco is preselected in Low Power Mode. Physics uses a 1/120 s step. Verify performance on hardware before treating these targets as measured results.
 
-For a first device test, verify the countdown holds the starting car, both steering directions, simultaneous throttle, rail contact, off-road dust and grip, pause during countdown, background and resume, reset penalty, three splits and persistence after reopening. Test each graphics mode after several laps to check thermal performance. Verify sound with Silent Mode off. This package has not been compiled with the Apple SDK or road-tested here. A generic icon is expected.
+For a first device test, verify the countdown holds the starting car, both steering directions, simultaneous throttle, rail contact, off-road dust and grip, pause during countdown, background and resume, reset penalty, three splits and persistence after reopening. Test each graphics mode after several laps to check thermal performance. Verify sound with Silent Mode off. A generic icon is expected.
 
 ## Optional Blender assets
 

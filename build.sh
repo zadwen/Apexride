@@ -18,7 +18,7 @@ for model in car.scn track.scn car.usdz track.usdz; do
 done
 plutil -lint "$app/Info.plist"
 test -x "$app/Apex"
-lipo -verify_arch arm64 "$app/Apex"
+lipo "$app/Apex" -verify_arch arm64
 (cd "$OUT" && /usr/bin/zip -qr Apex.ipa Payload)
 unzip -tq "$OUT/Apex.ipa"
 cp "$OUT/Apex.ipa" Apex.ipa
