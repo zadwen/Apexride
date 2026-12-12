@@ -186,6 +186,21 @@ final class CarLoader {
     }
     static func coach(_ car: CarSpec,detailed: Bool) -> SCNNode {
         let holder = SCNNode()
+        // An optional imported model (Assets/<id>.usdz or .scn) replaces the
+        // built-in body: centred and scaled uniformly to the car's footprint.
+        if let imported = asset(car.id) ?? (car.id == "velocita" ? asset("car") : nil) {
+            let bounds = imported.boundingBox
+            let lo = V(bounds.min), hi = V(bounds.max)
+            let span: V = hi-lo
+            if span.z > 0.001 && span.x > 0.001 {
+                let scale: Float = min(car.length/span.z,car.width/span.x)
+                let centre = V(-(lo.x+hi.x)*0.5,-lo.y,-(lo.z+hi.z)*0.5)
+                imported.simdScale = V(repeating:scale)
+                imported.simdPosition = centre*scale-V(0,0.32,0)
+                holder.addChildNode(imported)
+                return holder
+            }
+        }
         if detailed, let mesh = builtIn("Body_"+car.id,car:car) {
             holder.addChildNode(mesh)
             return holder
