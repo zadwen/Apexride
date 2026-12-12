@@ -166,7 +166,12 @@ final class Driver {
         var index = track.wrap(v.index-4)
         for _ in 0..<12 {
             let p = track.path[index]
-            if cars.allSatisfy({ $0 === v || ($0.x-p.x)*($0.x-p.x)+($0.z-p.z)*($0.z-p.z) > 64 }) { break }
+            let clear = cars.allSatisfy { (o: Vehicle) -> Bool in
+                if o === v { return true }
+                let dx: Float = o.x-p.x, dz: Float = o.z-p.z
+                return dx*dx+dz*dz > 64
+            }
+            if clear { break }
             index = track.wrap(index-6)
         }
         v.reset(index,lateral:line.offset[index])
