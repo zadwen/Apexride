@@ -24,8 +24,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash build.sh
+          bash build.sh 2>&1 | tee "$RUNNER_TEMP/build.log"
           cp Apex.ipa "$RUNNER_TEMP/Apex.ipa"
+      - name: Report errors as annotations
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error:|Fatal error|Precondition failed|\*\* BUILD FAILED" "$RUNNER_TEMP/build.log" | sort -u | head -40 > "$RUNNER_TEMP/err.txt" || true
+          split -l 4 "$RUNNER_TEMP/err.txt" "$RUNNER_TEMP/chunk_"
+          for f in "$RUNNER_TEMP"/chunk_*; do
+            msg=$(sed 's/%/%25/g' "$f" | awk '{printf "%s%%0A", $0}')
+            echo "::error title=build::$msg"
+          done
       - uses: actions/upload-artifact@v7
         with:
           name: Apex-unsigned

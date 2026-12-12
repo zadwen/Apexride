@@ -20,7 +20,21 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Lap every car and run two 8-car races (headless)
+        shell: bash
         run: |
-          xcrun --sdk macosx swiftc -O Sources/Timing.swift Sources/Dynamics.swift Sources/Track.swift \
-            Sources/Vehicle.swift Sources/AI.swift Sources/RaceCore.swift Tests/main.swift -o "$RUNNER_TEMP/core"
-          "$RUNNER_TEMP/core"
+          set -o pipefail
+          {
+            xcrun --sdk macosx swiftc -O Sources/Timing.swift Sources/Dynamics.swift Sources/Track.swift \
+              Sources/Vehicle.swift Sources/AI.swift Sources/RaceCore.swift Tests/main.swift -o "$RUNNER_TEMP/core" &&
+            "$RUNNER_TEMP/core"
+          } 2>&1 | tee "$RUNNER_TEMP/core.log"
+      - name: Report errors as annotations
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error:|Fatal error|Precondition failed|Track:|laps|Race \(" "$RUNNER_TEMP/core.log" | head -40 > "$RUNNER_TEMP/err.txt" || true
+          split -l 4 "$RUNNER_TEMP/err.txt" "$RUNNER_TEMP/chunk_"
+          for f in "$RUNNER_TEMP"/chunk_*; do
+            msg=$(sed 's/%/%25/g' "$f" | awk '{printf "%s%%0A", $0}')
+            echo "::error title=core::$msg"
+          done
