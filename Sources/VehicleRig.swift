@@ -27,7 +27,9 @@ final class VehicleRig {
         body.angularDamping = 0.52
         body.allowsResting = false
         body.categoryBitMask = Layer.car
-        body.collisionBitMask = Layer.road | Layer.rail
+        // The four wheel rays support the car. Sweeping the body against road
+        // triangles also produced upward impulses near 21.6 m/s in the rig.
+        body.collisionBitMask = Layer.rail
         body.contactTestBitMask = Layer.rail
         // Native CCD is sphere-only. The actual box also uses a swept rail guard.
         body.continuousCollisionDetectionThreshold = 0.18
