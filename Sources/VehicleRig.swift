@@ -117,6 +117,18 @@ final class VehicleRig {
 }
 
 enum RoadMesh {
+    static let sampleCount = 720
+    static func circuit() -> [SIMD3<Float>] {
+        let count = sampleCount
+        var path = [SIMD3<Float>]()
+        for i in 0..<count {
+            let a = 2 * Float.pi * Float(i) / Float(count)
+            let r: Float = 162 + 23*cos(3*a) + 11*cos(5*a)
+            path.append(SIMD3<Float>(r*cos(a)-196, 4*(1-cos(2*a)) + 2*(1-cos(3*a)), 0.83*r*sin(a)))
+        }
+        return path
+    }
+
     // One welded mesh from shoulder to shoulder. Each visual strip used to
     // be a separate collision body with a seam right under the outside wheel.
     static func add(to scene: SCNScene, path: [SIMD3<Float>], sides: [SIMD3<Float>], loop: Bool) {

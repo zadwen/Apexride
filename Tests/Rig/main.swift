@@ -73,3 +73,71 @@ for car in CarSpec.garage {
         exercise(car,fps,true)
     }
 }
+
+// Steer around the production route using a test-only lookahead controller.
+final class CircuitCheck: NSObject, SCNSceneRendererDelegate {
+    let rig: VehicleRig
+    let path = RoadMesh.circuit()
+    let fps: Int
+    var index = 0
+    var maxError: Float = 0, minHeight: Float = 1, maxHeight: Float = 0
+    var sign: Float = 1
+    init(scene: SCNScene,car: CarSpec,fps: Int) {
+        self.fps = fps
+        rig = VehicleRig(scene,car)
+        super.init()
+        let sides = path.indices.map { i -> SIMD3<Float> in
+            let tangent = point(i+1)-point(i-1)
+            return simd_normalize(simd_cross(SIMD3<Float>(0,1,0),tangent))
+        }
+        RoadMesh.add(to:scene,path:path,sides:sides,loop:true)
+        rig.reset(path[0],SIMD3<Float>(0,0,1))
+    }
+    func point(_ i: Int) -> SIMD3<Float> { path[(i+path.count)%path.count] }
+    func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
+        let node = rig.chassis.presentation
+        let p = node.simdWorldPosition
+        let v = simd_length(SIMD3<Float>(rig.body.velocity))
+        let target = node.simdOrientation.inverse.act(point(index+8)-p)
+        let angle = atan2(target.x,target.z)
+        let active = time > 2
+        let error = 17-v
+        rig.drive(Controls(steer:bound(sign*1.55*angle,-1,1),gas:active ? bound(error*0.52) : 0,
+                           brake:active ? bound(-error*0.4) : 1),dt:1/Float(fps),grass:false)
+    }
+    func renderer(_ renderer: SCNSceneRenderer,didSimulatePhysicsAtTime t: TimeInterval) {
+        let p = rig.chassis.presentation.simdWorldPosition
+        let start = index
+        for i in start...(start+4) {
+            if simd_distance_squared(p,point(i)) < simd_distance_squared(p,point(index)) { index = i }
+        }
+        let tangent = simd_normalize(point(index+1)-point(index-1))
+        let delta = p-point(index)
+        let h = delta.y - tangent.y*simd_dot(delta,tangent)
+        minHeight = min(h,minHeight)
+        maxHeight = max(h,maxHeight)
+        maxError = max(maxError,simd_length(delta))
+    }
+}
+func circuit(_ spec: CarSpec,_ fps: Int) {
+    let scene = SCNScene()
+    let check = CircuitCheck(scene:scene,car:spec,fps:fps)
+    let camera = SCNNode()
+    camera.camera = SCNCamera()
+    scene.rootNode.addChildNode(camera)
+    SCNTransaction.flush()
+    let renderer = SCNRenderer(device:nil,options:nil)
+    renderer.scene = scene
+    renderer.pointOfView = camera
+    renderer.delegate = check
+    renderer.isPlaying = true
+    SCNTransaction.flush()
+    for frame in 0...(fps*80) {
+        renderer.update(atTime:1+Double(frame)/Double(fps))
+        if check.index >= check.path.count || check.maxError > 10 { break }
+    }
+    print("CIRCUIT \(spec.id) \(fps)Hz segments=\(check.index) maxOffset=\(check.maxError) height=\(check.minHeight)...\(check.maxHeight)")
+    fflush(stdout)
+    precondition(check.index>=check.path.count && check.maxError < 6 && check.minHeight > 0.4 && check.maxHeight < 0.78,"Circuit tracking failed")
+}
+for spec in CarSpec.garage { circuit(spec,60); circuit(spec,30) }

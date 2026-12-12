@@ -45,17 +45,13 @@ final class TrackScene {
     let sun = SCNNode()
     let fill = SCNNode()
     private var lastLight: Double = -1
-    let count = 720
+    let count = RoadMesh.sampleCount
     var path = [V]()
     var sides = [V]()
     var distances: [Float] = [0]
     var length: Float { distances.last! }
     init() {
-        for i in 0..<count {
-            let a = 2 * Float.pi * Float(i) / Float(count)
-            let r: Float = 162 + 23*cos(3*a) + 11*cos(5*a)
-            path.append(V(r*cos(a)-196, 4*(1-cos(2*a)) + 2*(1-cos(3*a)), 0.83*r*sin(a)))
-        }
+        path = RoadMesh.circuit()
         for i in 0..<count {
             sides.append(simd_normalize(simd_cross(up, tangent(i))))
             distances.append(distances[i]+simd_distance(path[i], path[(i+1)%count]))
