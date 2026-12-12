@@ -1,0 +1,22 @@
+name: Check SceneKit suspension
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Sources/VehicleRig.swift'
+      - 'Sources/Dynamics.swift'
+      - 'Tests/Rig/**'
+      - '.github/workflows/suspension.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rig:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - name: Drive each chassis at two frame rates
+        run: |
+          xcrun --sdk macosx swiftc Sources/Dynamics.swift Sources/VehicleRig.swift Tests/Rig/main.swift -o "$RUNNER_TEMP/rig"
+          "$RUNNER_TEMP/rig"
