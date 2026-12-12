@@ -1,4 +1,4 @@
-﻿import SceneKit
+import SceneKit
 import UIKit
 import simd
 
@@ -110,7 +110,8 @@ final class CarView {
         let show = on || pop
         flames.isHidden = !show
         guard show else { return }
-        for f in flames.childNodes { f.simdScale = V(1,1,(on ? 1 : 0.45)*Float.random(in:0.7...1.3)) }
+        let base: Float = on ? 1 : 0.45
+        for f in flames.childNodes { f.simdScale = V(1,1,base*Float.random(in:0.7...1.3)) }
     }
     func remove() { chassis.removeFromParentNode(); shade.removeFromParentNode() }
 }

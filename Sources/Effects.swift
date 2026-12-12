@@ -19,7 +19,8 @@ struct ChaseCamera {
         let p = V(pose.x,pose.y+Dynamics.rideHeight,pose.z)
         if mode == .bumper {
             let q = simd_quatf(angle:pose.yaw,axis:up)*simd_quatf(angle:pose.pitch+pose.bodyPitch,axis:V(1,0,0))
-            node.simdPosition = p+q.act(V(0,0.62+pose.heave,0.35))
+            let seat: V = q.act(V(0,0.62+pose.heave,0.35))
+            node.simdPosition = p+seat
             node.simdOrientation = q*simd_quatf(angle:.pi,axis:up)
             node.camera?.fieldOfView = CGFloat(68+boost*6)
             initialized = false
@@ -28,18 +29,25 @@ struct ChaseCamera {
         let far = mode == .far
         if !initialized { focus = p; yaw = pose.yaw; initialized = true }
         let error = atan2(sin(pose.yaw-yaw),cos(pose.yaw-yaw))
-        yaw += error*blend(far ? 5 : 7,dt)
-        let want: Float = (far ? 9.2 : 6.2)+speed*0.016+boost*0.8
+        let lag: Float = far ? 5 : 7
+        yaw += error*blend(lag,dt)
+        let back: Float = far ? 9.2 : 6.2
+        let want: Float = back+speed*0.016+boost*0.8
         distance += (want-distance)*blend(4,dt)
         focus += (p-focus)*V(blend(26,dt),blend(7,dt),blend(26,dt))
         let heading = V(sin(yaw),0,cos(yaw))
-        var eye = focus-heading*distance+up*(far ? 3.3 : 2.2)
+        let height: Float = far ? 3.3 : 2.2
+        let behind: V = heading*distance
+        var eye: V = focus-behind+V(0,height,0)
         if shake > 0 {
-            eye += V(Float.random(in:-1...1),Float.random(in:-1...1),Float.random(in:-1...1))*shake*0.09
+            let jitter = V(Float.random(in:-1...1),Float.random(in:-1...1),Float.random(in:-1...1))
+            eye += jitter*(shake*0.09)
         }
         node.simdPosition = eye
-        node.look(at:SCNVector3(focus+heading*4+up*0.6))
-        node.camera?.fieldOfView = CGFloat(62+min(10,speed*0.08)+boost*7)
+        let ahead: V = focus+heading*4+V(0,0.6,0)
+        node.look(at:SCNVector3(ahead))
+        let fov: Float = 62+min(10,speed*0.08)+boost*7
+        node.camera?.fieldOfView = CGFloat(fov)
     }
 }
 
@@ -147,7 +155,8 @@ final class WeatherView {
 
     func apply(_ w: WeatherState,eye: V,carVelocity: V,quality: Float) {
         // Rain falls around and ahead of the camera.
-        emitter.simdPosition = eye+V(0,11,0)+carVelocity*0.35
+        let lead: V = carVelocity*0.35
+        emitter.simdPosition = eye+V(0,11,0)+lead
         rain.birthRate = CGFloat(w.rain*w.rain*5200*quality)
         let dim = CGFloat(w.dim), base = scene.base, flash = CGFloat(w.flash)
         scene.sun.light?.intensity = base.sun*(1-0.82*dim)

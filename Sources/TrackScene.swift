@@ -61,7 +61,8 @@ struct Shape {
         for (nrm,a,b) in faces {
             let base = s.p.count
             for (u,v) in [(-1,-1),(1,-1),(1,1),(-1,1)] as [(Float,Float)] {
-                s.p.append((nrm+a*u+b*v)*h)
+                let corner: V = nrm+a*u+b*v
+                s.p.append(corner*h)
                 s.n.append(nrm)
             }
             // Wind so the face normal matches `nrm`.
@@ -80,7 +81,9 @@ struct Shape {
             let a = Float(k)/Float(segments)*2*Float.pi
             let dir = V(sin(a),0,cos(a))
             let nrm = simd_normalize(V(dir.x,slope,dir.z))
-            s.p += [dir*top+V(0,h,0),dir*bottom-V(0,h,0)]
+            let lift = V(0,h,0)
+            let upper: V = dir*top+lift, lower: V = dir*bottom-lift
+            s.p += [upper,lower]
             s.n += [nrm,nrm]
             if k < segments {
                 let b = k*2
@@ -288,7 +291,8 @@ final class TrackScene {
         var row = 0
         for i in i0...i1 {
             let j = ((i%n)+n)%n, c = t.path[j], s = t.sides[j]
-            let pa = c+s*a+V(0,h,0), pb = c+s*b+V(0,k,0)
+            let sa: V = s*a, sb: V = s*b
+            let pa: V = c+sa+V(0,h,0), pb: V = c+sb+V(0,k,0)
             p += [pa,pb]
             let across = pb-pa, along = t.tangents[j]
             var normal = simd_normalize(simd_cross(along,across))
@@ -330,7 +334,8 @@ final class TrackScene {
                 let j = i%n, c = t.path[j], sd = t.sides[j]
                 for (dx,y) in prof {
                     let o = (10.5+0.06-dx)*s
-                    p.append(c+sd*o+V(0,y,0))
+                    let rail: V = sd*o
+                    p.append(c+rail+V(0,y,0))
                     nrm.append(-sd*s)
                 }
                 if i == n { break }
@@ -349,7 +354,9 @@ final class TrackScene {
         let step = Int((4/Track.spacing).rounded())
         for s: Float in [-1,1] {
             for i in stride(from:0,to:n,by:step) {
-                posts.add(post,transform(t.path[i]+t.sides[i]*10.66*s-V(0,0.05,0),yaw:t.yaw(i)))
+                let out: V = t.sides[i]*(10.66*s)
+                let at: V = t.path[i]+out-V(0,0.05,0)
+                posts.add(post,transform(at,yaw:t.yaw(i)))
             }
         }
         let postNode = SCNNode(geometry:posts.geometry([finish(0x7d868c,0.5,metal:0.6)]))
@@ -363,7 +370,10 @@ final class TrackScene {
                 let j = t.wrap(i)
                 for lvl in 0..<3 {
                     let tint: V = lvl == 1 && j%6 < 3 ? V(0.85,0.85,0.82) : V(0.11,0.11,0.12)
-                    tyres.add(tyre,transform(t.path[j]+t.sides[j]*10.15*side+V(0,0.13+Float(lvl)*0.26,0),yaw:r.next()*3),tint:tint)
+                    let height: Float = 0.13+Float(lvl)*0.26
+                    let out: V = t.sides[j]*(10.15*side)
+                    let at: V = t.path[j]+out+V(0,height,0)
+                    tyres.add(tyre,transform(at,yaw:r.next()*3),tint:tint)
                 }
             }
         }
@@ -452,16 +462,19 @@ final class TrackScene {
         while tries < total*3 && placed < total {
             tries += 1
             let i = Int(r.next()*Float(n))%n, side: Float = r.next() < 0.5 ? -1 : 1
-            let dist = 15+pow(r.next(),1.6)*230
+            let dist: Float = 15+pow(r.next(),1.6)*230
             let c = t.path[i], sd = t.sides[i]
-            let x = c.x+sd.x*dist*side+(r.next()-0.5)*8, z = c.z+sd.z*dist*side+(r.next()-0.5)*8
+            let jx: Float = (r.next()-0.5)*8, jz: Float = (r.next()-0.5)*8
+            let x: Float = c.x+sd.x*dist*side+jx
+            let z: Float = c.z+sd.z*dist*side+jz
             let near = t.nearest(x,z)
             if near.dist < 14 { continue }
             if abs(x) < 48 && z > -20 && z < 150 { continue }       // grandstand and pits
             let y = t.terrainHeight(x,z,near:near)
-            let s = 0.8+r.next()*0.9
+            let s: Float = 0.8+r.next()*0.9
             let m = transform(V(x,y-0.2,z),yaw:r.next()*6.28,scale:V(s,s*(0.9+r.next()*0.5),s))
-            var tint = greens[Int(r.next()*Float(greens.count))%greens.count]*(0.85+r.next()*0.3)
+            let shade: Float = 0.85+r.next()*0.3
+            var tint: V = greens[Int(r.next()*Float(greens.count))%greens.count]*shade
             let b = builder(x,z)
             if r.next() < 0.72 { b.add(tiers,m,material:0,tint:tint) }
             else {
@@ -475,11 +488,14 @@ final class TrackScene {
         tries = 0
         while tries < 1200 && rocks < Int(400*quality) {
             tries += 1
-            let x = -250+(r.next()-0.5)*1500, z = 180+(r.next()-0.5)*1500
+            let x: Float = -250+(r.next()-0.5)*1500
+            let z: Float = 180+(r.next()-0.5)*1500
             let near = t.nearest(x,z)
             if near.dist < 16 { continue }
-            let s = 0.4+r.next()*r.next()*3
-            let m = transform(V(x,t.terrainHeight(x,z,near:near)-s*0.3,z),yaw:r.next()*3,scale:V(s,s*0.7,s*1.1),tilt:V(r.next()*3,0,r.next()*3))
+            let s: Float = 0.4+r.next()*r.next()*3
+            let ground: Float = t.terrainHeight(x,z,near:near)-s*0.3
+            let tilt = V(r.next()*3,0,r.next()*3)
+            let m = transform(V(x,ground,z),yaw:r.next()*3,scale:V(s,s*0.7,s*1.1),tilt:tilt)
             builder(x,z).add(rockShape,m,material:2,tint:V(0.54,0.52,0.48))
             rocks += 1
         }
@@ -531,7 +547,8 @@ final class TrackScene {
                 let i = model.wrap(i0-Int((metres/Track.spacing).rounded()))
                 let p = model.path[i], sd = model.sides[i]
                 let holder = SCNNode()
-                holder.simdPosition = p+sd*11.6*(-side)
+                let out: V = sd*(-11.6*side)
+                holder.simdPosition = p+out
                 holder.eulerAngles.y = model.yaw(i) + Float.pi
                 box(holder,V(0.1,1.7,0.1),V(0,0.85,0),dark)
                 let m = finish(0xffffff,0.6)
@@ -550,7 +567,8 @@ final class TrackScene {
         let held = (time*4).rounded(.down)/4
         let phase = Float(held)*0.012
         let warmth = (1-cos(phase))/2
-        let offset = V(-30*cos(phase),43-25*warmth,21+10*sin(phase))
+        let ox: Float = -30*cos(phase), oy: Float = 43-25*warmth, oz: Float = 21+10*sin(phase)
+        let offset = V(ox,oy,oz)
         let forward = simd_normalize(-offset)
         let right = simd_normalize(simd_cross(forward,up))
         let lift = simd_cross(right,forward)
@@ -589,7 +607,9 @@ final class TrackScene {
     static let grassTexture: UIImage = {
         var r = Random(77)
         return pixelImage(256,256) { x,y in
-            let v = 150+(r.next()-0.5)*70+Float(Noise.value(Double(x)*0.08,Double(y)*0.08)-0.5)*50
+            let n: Float = Float(Noise.value(Double(x)*0.08,Double(y)*0.08)-0.5)*50
+            let grain: Float = (r.next()-0.5)*70
+            let v: Float = 150+grain+n
             return (clamp8(v*0.86),clamp8(v),clamp8(v*0.7))
         }
     }()

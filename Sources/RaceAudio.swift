@@ -47,43 +47,62 @@ final class RaceAudio {
 
     // One seamless loop of exhaust pulses at a reference rpm.
     private func engineLoop(_ e: EngineVoice,rpm: Float,load: Bool) -> AVAudioPCMBuffer {
-        let r = Float(rate)
-        let cycle = 120/rpm
-        let cycles = max(6,Int((0.9/cycle).rounded()))
-        let n = Int((Float(cycles)*cycle*r).rounded())
+        let r: Float = Float(rate)
+        let cycle: Float = 120/rpm
+        let cycles: Int = max(6,Int((0.9/cycle).rounded()))
+        let n: Int = Int((Float(cycles)*cycle*r).rounded())
         var d = [Float](repeating:0,count:n)
-        let hi = rpm/7200
-        let len = Int(r*0.035)
-        let f1 = e.pipe*(0.92+0.15*hi), f2 = e.body*(0.9+0.3*hi), f3 = 2900+900*hi
-        let t1 = 0.006+0.004*(1-hi), t2: Float = 0.0028, t3: Float = 0.0011
+        let hi: Float = rpm/7200
+        let len: Int = Int(r*0.035)
+        let f1: Float = e.pipe*(0.92+0.15*hi)
+        let f2: Float = e.body*(0.9+0.3*hi)
+        let f3: Float = 2900+900*hi
+        let t1: Float = 0.006+0.004*(1-hi)
+        let t2: Float = 0.0028, t3: Float = 0.0011
         let level: Float = load ? 1 : 0.42
+        let bodyGain: Float = load ? 0.55 : 0.25
+        let grit: Float = load ? e.grit : e.grit*0.4
+        let w: Float = 6.283
         var seed: UInt32 = 12345
-        func rnd() -> Float { seed = seed &* 1103515245 &+ 12345; return Float(seed & 0x7fffffff)/Float(0x7fffffff) }
-        let variants: [[Float]] = (0..<4).map { _ -> [Float] in
-            let ph = rnd()*6.28
-            return (0..<len).map { i -> Float in
-                let t = Float(i)/r
-                var s = exp(-t/t1)*sin(6.283*f1*t+ph)
-                s += (load ? 0.55 : 0.25)*exp(-t/t2)*sin(6.283*f2*t)
-                s += (load ? e.grit : e.grit*0.4)*exp(-t/t3)*(rnd()*2-1)
-                s += 0.18*exp(-t/t3)*sin(6.283*f3*t)
-                return s
+        func rnd() -> Float {
+            seed = seed &* 1103515245 &+ 12345
+            return Float(seed & 0x7fffffff)/Float(0x7fffffff)
+        }
+        var variants = [[Float]]()
+        for _ in 0..<4 {
+            let ph: Float = rnd()*6.28
+            var p = [Float](repeating:0,count:len)
+            for i in 0..<len {
+                let t: Float = Float(i)/r
+                let a: Float = exp(-t/t1)*sin(w*f1*t+ph)
+                let b: Float = bodyGain*exp(-t/t2)*sin(w*f2*t)
+                let c: Float = grit*exp(-t/t3)*(rnd()*2-1)
+                let h: Float = 0.18*exp(-t/t3)*sin(w*f3*t)
+                p[i] = a+b+c+h
             }
+            variants.append(p)
         }
         for c in 0..<cycles {
             for (k,f) in e.fire.enumerated() {
-                let start = Int(((Float(c)+f)*cycle*r+(rnd()-0.5)*0.0006*r).rounded())
-                let a = e.amp[k]*level*(0.86+0.28*rnd())
+                let at: Float = (Float(c)+f)*cycle*r
+                let jitter: Float = (rnd()-0.5)*0.0006*r
+                let start: Int = Int((at+jitter).rounded())
+                let a: Float = e.amp[k]*level*(0.86+0.28*rnd())
                 let p = variants[Int(rnd()*4)%4]
-                for i in 0..<len { d[((start+i)%n+n)%n] += a*p[i] }
+                for i in 0..<len {
+                    let j = ((start+i)%n+n)%n
+                    d[j] += a*p[i]
+                }
             }
         }
-        let peak = d.map { abs($0) }.max() ?? 1
-        let g = 1/max(peak,1e-6)
+        var peak: Float = 1e-6
+        for x in d { peak = max(peak,abs(x)) }
+        let g: Float = 1/peak
+        let drive: Float = load ? 1.6 : 1.1
         let b = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:AVAudioFrameCount(n))!
         b.frameLength = AVAudioFrameCount(n)
         let out = b.floatChannelData![0]
-        for i in 0..<n { out[i] = tanh(d[i]*g*(load ? 1.6 : 1.1))*0.8 }
+        for i in 0..<n { out[i] = tanh(d[i]*g*drive)*0.8 }
         return b
     }
 
@@ -98,32 +117,46 @@ final class RaceAudio {
     private func build() {
         guard !built else { return }
         built = true
-        var brown: Float = 0, low: Float = 0
-        buffers["white"] = buffer(2) { _,_ in Float.random(in:-1...1) }
-        buffers["brown"] = buffer(2) { _,_ in
-            brown = (brown+0.02*Float.random(in:-1...1))/1.02
+        let tau: Double = 2*Double.pi
+        func noise() -> Float { Float.random(in:-1...1) }
+        var brown: Float = 0, low: Float = 0, rumble: Float = 0
+        buffers["white"] = buffer(2) { (_: Int,_: Double) -> Float in noise() }
+        buffers["brown"] = buffer(2) { (_: Int,_: Double) -> Float in
+            let step: Float = 0.02*noise()
+            brown = (brown+step)/1.02
             return brown*3.5
         }
         // Tyre squeal: a narrow noisy band that wobbles in pitch.
-        buffers["squeal"] = buffer(1) { _,t in
-            let wob = 900+120*sin(2*Double.pi*3*t)
-            return Float(0.5*sin(2*Double.pi*wob*t+3*sin(2*Double.pi*7*t)))+0.15*Float.random(in:-1...1)
+        buffers["squeal"] = buffer(1) { (_: Int,t: Double) -> Float in
+            let wob: Double = 900+120*sin(tau*3*t)
+            let fm: Double = 3*sin(tau*7*t)
+            let tone: Double = 0.5*sin(tau*wob*t+fm)
+            let hiss: Float = 0.15*noise()
+            return Float(tone)+hiss
         }
-        buffers["whine"] = buffer(1) { _,t in Float(sin(2*Double.pi*1200*t)*0.6+sin(2*Double.pi*2400*t)*0.2) }
-        buffers["impact"] = buffer(0.6) { _,t in
-            low += 0.13*(Float.random(in:-1...1)-low)
-            return Float(exp(-9*t))*(low*1.4+0.6*Float(sin(2*Double.pi*70*t)))
+        buffers["whine"] = buffer(1) { (_: Int,t: Double) -> Float in
+            let a: Double = sin(tau*1200*t)*0.6
+            let b: Double = sin(tau*2400*t)*0.2
+            return Float(a+b)
         }
-        buffers["crackle"] = buffer(0.25) { i,t in
-            let burst = (i/400)%3 == 0 ? Float(1) : 0.25
-            return Float(exp(-10*t))*burst*Float.random(in:-1...1)
+        buffers["impact"] = buffer(0.6) { (_: Int,t: Double) -> Float in
+            low += 0.13*(noise()-low)
+            let env: Float = Float(exp(-9*t))
+            let thud: Float = 0.6*Float(sin(tau*70*t))
+            return env*(low*1.4+thud)
+        }
+        buffers["crackle"] = buffer(0.25) { (i: Int,t: Double) -> Float in
+            let burst: Float = (i/400)%3 == 0 ? 1 : 0.25
+            let env: Float = Float(exp(-10*t))
+            return env*burst*noise()
         }
         // Thunder: a sharp crack that rolls into a long low rumble.
-        var rumble: Float = 0
-        buffers["thunder"] = buffer(4.5) { _,t in
-            rumble = rumble*0.995+0.005*Float.random(in:-1...1)
-            let crack = Float(exp(-14*t))*Float.random(in:-1...1)*0.5
-            let roll = Float(min(1,t*6)*exp(-0.7*t)*(0.75+0.25*sin(2*Double.pi*1.3*t)))
+        buffers["thunder"] = buffer(4.5) { (_: Int,t: Double) -> Float in
+            rumble = rumble*0.995+0.005*noise()
+            let crack: Float = Float(exp(-14*t))*noise()*0.5
+            let swell: Double = min(1,t*6)*exp(-0.7*t)
+            let wobble: Double = 0.75+0.25*sin(tau*1.3*t)
+            let roll: Float = Float(swell*wobble)
             return crack+roll*rumble*28
         }
         let mixer = engine.mainMixerNode
@@ -183,26 +216,33 @@ final class RaceAudio {
         // Equal-power crossfade across the three reference rpms, on/off load.
         let rpm = max(700,a.rpm)
         let r = Self.refs
-        let x = min(2,max(0,rpm < r[1] ? log(rpm/r[0])/log(r[1]/r[0]) : 1+log(rpm/r[1])/log(r[2]/r[1])))
-        for l in layers {
-            let idx = Float(Self.refs.firstIndex(of:l.ref)!)
-            let w = max(0,1-abs(x-idx))
-            let side = l.on ? load : 1-load
-            l.player.volume = 0.42*sqrt(w)*sqrt(max(0,side))*(a.boost ? 1.15 : 1)
+        let lowSpan: Float = log(rpm/r[0])/log(r[1]/r[0])
+        let highSpan: Float = 1+log(rpm/r[1])/log(r[2]/r[1])
+        let x: Float = min(2,max(0,rpm < r[1] ? lowSpan : highSpan))
+        let boostGain: Float = a.boost ? 1.15 : 1
+        for (k,l) in layers.enumerated() {
+            let idx = Float(k%3)
+            let w: Float = max(0,1-abs(x-idx))
+            let side: Float = l.on ? load : 1-load
+            l.player.volume = 0.42*sqrt(w)*sqrt(max(0,side))*boostGain
             l.pitch.rate = min(4,max(0.25,rpm/l.ref))
         }
         whinePitch.rate = min(4,max(0.25,0.4+rpm/5000))
-        whine.volume = (voice.whine+(a.boost ? 0.1 : 0))*load*0.5
-        squeal.volume = a.grass ? 0 : min(0.35,a.slide*0.4)*(1-0.6*a.wet)
+        let whineLevel: Float = voice.whine+(a.boost ? 0.1 : 0)
+        whine.volume = whineLevel*load*0.5
+        let squealLevel: Float = min(0.35,a.slide*0.4)*(1-0.6*a.wet)
+        squeal.volume = a.grass ? 0 : squealLevel
         wind.volume = min(0.22,a.speed*a.speed/24000)
-        road.volume = min(0.3,a.speed/180)*(a.grass ? 1.8 : 1)+a.scrape*0.25
-        rain.volume = a.rain*0.24+a.wet*min(1,a.speed/40)*0.12
+        let roughness: Float = a.grass ? 1.8 : 1
+        road.volume = min(0.3,a.speed/180)*roughness+a.scrape*0.25
+        let spray: Float = a.wet*min(1,a.speed/40)*0.12
+        rain.volume = a.rain*0.24+spray
         hiss.volume = a.boost ? 0.12 : 0
-        if let r = rival, let near = a.rivals.first {
-            let level = max(0,1-near.distance/60)
-            r.player.volume = 0.32*level*level
-            r.player.pan = max(-1,min(1,near.pan))
-            r.pitch.rate = min(4,max(0.25,near.rpm/4200))
+        if let rv = rival, let near = a.rivals.first {
+            let level: Float = max(0,1-near.distance/60)
+            rv.player.volume = 0.32*level*level
+            rv.player.pan = max(-1,min(1,near.pan))
+            rv.pitch.rate = min(4,max(0.25,near.rpm/4200))
         } else { rival?.player.volume = 0 }
         if a.impact > 1.5 {
             oneShot.volume = min(1,a.impact/12)
