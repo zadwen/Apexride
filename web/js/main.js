@@ -22,7 +22,7 @@ const settings = {
   muted: store.get('muted', false),
   showFPS: store.get('fps', false),
   selection: clamp(store.get('car', 0), 0, GARAGE.length - 1),
-  song: store.get('radio', 0),
+  song: globalThis.APEX_NO_RADIO ? -1 : store.get('radio', 0),
   best: store.get('best3', 0),
 };
 
@@ -552,6 +552,22 @@ function snapshotThumbnails() {
 }
 
 // ---------- boot ----------
+// Hosts that cannot serve .hdr can ship it as base64 text (APEX_SKY_B64).
+async function loadSky() {
+  const loader = new HDRLoader();
+  if (!globalThis.APEX_SKY_B64) return loader.loadAsync('assets/Ridge.hdr');
+  const text = (await (await fetch(globalThis.APEX_SKY_B64)).text()).trim();
+  const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const d = loader.parse(bytes.buffer);
+  const tex = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat, d.type);
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.flipY = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 async function boot() {
   buildCards();
   renderer.setClearColor(0x000000, 0);
@@ -559,7 +575,7 @@ async function boot() {
   const pmrem = new THREE.PMREMGenerator(renderer);
   ui.loadText.textContent = 'Loading sky';
   try {
-    const hdr = await new HDRLoader().loadAsync('assets/Ridge.hdr');
+    const hdr = await loadSky();
     hdr.mapping = THREE.EquirectangularReflectionMapping;
     envTexture = pmrem.fromEquirectangular(hdr).texture;
     scene.environment = envTexture;

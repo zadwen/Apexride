@@ -7,6 +7,8 @@ import { RADIUS, RIDE_HEIGHT } from './dynamics.js';
 
 const loader = new GLTFLoader();
 const cache = new Map();
+// Hosts that cannot serve .glb can ship embedded glTF JSON instead.
+const EXT = globalThis.APEX_MODEL_EXT || '.glb';
 
 function load(url) {
   if (!cache.has(url)) cache.set(url, loader.loadAsync(url).then((g) => g.scene).catch((e) => { console.warn('Model failed', url, e); return null; }));
@@ -14,7 +16,7 @@ function load(url) {
 }
 
 export function preloadCars(garage) {
-  return Promise.all([load('assets/cars/Wheel.glb'), ...garage.map((c) => load(`assets/cars/Body_${c.id}.glb`))]);
+  return Promise.all([load(`assets/cars/Wheel${EXT}`), ...garage.map((c) => load(`assets/cars/Body_${c.id}${EXT}`))]);
 }
 
 function finish(mesh, spec, lamps) {
@@ -82,7 +84,7 @@ function blobTexture() {
 }
 
 export async function buildCar(spec, { shadows = true } = {}) {
-  const [wheelSrc, bodySrc] = await Promise.all([load('assets/cars/Wheel.glb'), load(`assets/cars/Body_${spec.id}.glb`)]);
+  const [wheelSrc, bodySrc] = await Promise.all([load(`assets/cars/Wheel${EXT}`), load(`assets/cars/Body_${spec.id}${EXT}`)]);
   const lamps = [];
   const chassis = new THREE.Group();
   const shell = new THREE.Group();
