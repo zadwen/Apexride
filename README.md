@@ -1,12 +1,12 @@
-# Apex Ridge 1.1
+# Apex Ridge 1.3
 
 <img src="Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="Apex Ridge" width="112" height="112">
 
-A native three-lap time trial for iPhone and iPad. Choose a car, queue a track on the radio and set a personal best on a 1,007 m mountain circuit.
+A three-lap time trial for iPhone, iPad and the web. Choose a car, queue a track on the radio and set a personal best on a 1,007 m mountain circuit.
 
-**iOS 17+** · **SwiftUI** · **SceneKit** · **GameController** · **AVFoundation**
+**iOS 17+** · **SwiftUI** · **SceneKit** · **GameController** · **AVFoundation** · **Web: three.js + Web Audio**
 
-[Releases](https://github.com/zadwen/Apexride/releases) · [Build an IPA](https://github.com/zadwen/Apexride/actions/workflows/ios.yml) · [Suspension tests](https://github.com/zadwen/Apexride/actions/workflows/suspension.yml) · [Import cars](#import-a-car)
+[Play in the browser](https://zadwen.github.io/Apexride/) · [Releases](https://github.com/zadwen/Apexride/releases) · [Build an IPA](https://github.com/zadwen/Apexride/actions/workflows/ios.yml) · [Suspension tests](https://github.com/zadwen/Apexride/actions/workflows/suspension.yml) · [Web version](#web-version) · [Import cars](#import-a-car)
 
 ## Garage
 
@@ -39,6 +39,8 @@ On macOS with Xcode installed, run `bash build.sh` at the repository root. The s
 2. **Two clocks.** Reading a physics body's velocity outside SceneKit's renderer loop can return stale values. The old display link ran separately from the simulator. A single delegate now consumes input once before physics and reads the simulated pose afterward. The world steps at 120 Hz. Only immutable dashboard snapshots go to SwiftUI.
 3. **Abrupt load changes.** Grip, steering, handbrake and the cosmetic shell now respond smoothly over time. Suspension stiffness is 31, compression 4.5, rebound damping 5.6, rest length 0.32 m, maximum travel 14 cm, maximum force 7.25 × vehicle mass in N per wheel. Baseline friction slip varies from 1.39 to 1.56. SceneKit has no public wheel rollInfluence setter. The visual roll gain of 0.58 acts on the body mesh only.
 
+4. **Shadow shimmer (1.3).** The sun's shadow camera followed the car continuously, so shadow edges moved by fractions of a shadow-map texel every frame and crawled at speed. The sun direction now holds for 0.25 s steps and the shadow focus snaps to whole texels in light space ([TrackScene.swift](Sources/TrackScene.swift) `updateSun`).
+
 [VehicleRig.swift](Sources/VehicleRig.swift) sets up physics. [Dynamics.swift](Sources/Dynamics.swift) maps RPM to rear axle force with six ratios, shift hysteresis and a torque peak at 4,650 rpm. A slip-angle curve estimates tire loading to modulate grip without applying a duplicate lateral impulse. [VehicleController.swift](Sources/VehicleController.swift) handles visual weight transfer, rail prediction and the independent camera. [Race.swift](Sources/Race.swift) owns the renderer callbacks.
 
 The regression test in [Tests/Rig](Tests/Rig/main.swift) runs a macOS SceneKit simulation with four cars at 30 and 60 Hz on two road profiles. It checks forward speed, lateral movement, ground-relative height, frame-to-frame heave and roll. The same test then drives all four profiles around the actual circuit at both rates and checks all 720 segments. These scripted runs do not measure iPhone frame rates or guarantee stability in every collision.
@@ -46,6 +48,27 @@ The regression test in [Tests/Rig](Tests/Rig/main.swift) runs a macOS SceneKit s
 ## Graphics
 
 High targets 60 fps with 4× MSAA, a 1.75× screen scale cap, native camera HDR, bloom, subtle motion blur and directional shadows. Eco targets 30 fps at up to 1.15× scale without those effects. Low Power Mode selects Eco initially. The scene uses a procedural HDR environment for image-based lighting, PBR materials with roughness and metalness textures, an ambient light and a moving sun. The daylight cycle changes light colour, shadow direction and sky intensity. It uses environment reflections. Screen-space reflections are not implemented.
+
+## Web version
+
+The [web/](web) folder is a browser port of the same game: the same circuit, the same four cars and bodywork (exported from [Tools/bodyshop.py](Tools/bodyshop.py) with `--glb`), the same torque curve, six-speed gearbox, tuning profiles, radio and HDR sky. It needs WebGL 2 and runs in current Chrome, Edge, Firefox and Safari, including on phones.
+
+**Play:** <https://zadwen.github.io/Apexride/>. The [Web version workflow](.github/workflows/pages.yml) tests and deploys `web/` on every push to main. One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+
+**Controls:** ← → or A D steer, ↑ or W gas, ↓ or S brake, Space drift, R recover (+2 s), Esc pause, M mute, Q E switch car, Enter start. A standard gamepad uses the left stick, right and left triggers, A for drift and Start for pause. On touch screens the same on-screen pedals as iOS appear.
+
+**Run locally:** any static server works, e.g. `cd web` then `npm run serve` and open <http://localhost:8173>. Opening `index.html` straight from disk does not work, because browsers block ES modules on `file://`.
+
+How the web build avoids shaking and glitches:
+
+- **Fixed 120 Hz step with interpolation.** Physics always advances in 1/120 s steps from an accumulator. The renderer draws a pose interpolated between the last two steps, so motion is smooth at 60, 90, 120 or 144 Hz and never jumps when a frame takes one more or one fewer step.
+- **No contact jitter.** The car follows the analytic road surface instead of ray-casting triangles, so there are no contact impulses to launch or vibrate the chassis. Barriers use the same swept-box guard as iOS.
+- **Tire model.** Each wheel has a slip-angle curve (peak near 8–10°, gentle breakaway), longitudinal and lateral load transfer and a friction circle, so wheelspin or locked brakes cost cornering grip. A 7 % rear grip bias makes the car understeer gently at the limit. Light traction and stability control keep full throttle catchable, and both mostly switch off while Drift is held. The steering limit opens with body slip so you can countersteer.
+- **Weight transfer you can see.** Body pitch, roll and heave are damped springs (ζ ≈ 0.6) on the cosmetic shell, driven by filtered accelerations. Wheels and camera never inherit them.
+- **Smoothed chase camera** (a port of `ChaseCamera`) with per-axis lerp, shortest-arc yaw and a slightly wider lens at speed.
+- **Rendering:** 4× MSAA HDR render target, ACES tone mapping, bloom, speed blur, PCF soft shadows with the same texel snapping as iOS, polygon offset on road decals against z-fighting, a 0.4 m near plane, and adaptive resolution steps of 1.75×, 1.48× and 1.25×. **Eco 30** turns post-processing and shadows off and draws at 30 fps. Physics stays at 120 Hz.
+
+[web/tests/drive.test.mjs](web/tests/drive.test.mjs) is the web counterpart of the SceneKit rig. An autopilot drives every car for three laps, then runs a drift tap and a full-lock barrier hit, checking for finite state, rail containment, lap times and body-attitude jitter. Run it with `cd web && npm ci && npm test`.
 
 ## Import a car
 
@@ -62,6 +85,8 @@ These optional, stylized examples are from [Kenney's Car Kit](https://kenney.nl/
 3. Use Principled BSDF. Start with paint roughness 0.22 and metallic 0.57, dark glass roughness 0.11 and metallic 0.08, rubber roughness 0.82 and metallic 0. Use sRGB for base colour and Non-Color for roughness, normal and metallic maps. Bake procedural materials into textures and pack them. Prefer one or two 1K atlases.
 4. Use **File → Export → Universal Scene Description** and choose a .usdz filename. If needed, use Apple's Reality Converter to turn an exported OBJ with textures into USDZ on macOS. For an SCN alternative, open a supported model in Xcode's SceneKit editor, convert it to a SceneKit scene and check the .scn is self-contained. Renaming a GLB does not convert it.
 5. Place a single file in Assets named velocita, strada, solara or vanta with extension .usdz or .scn. The build script copies it into the app root. For direct Xcode builds add the file to the Apex target's Copy Bundle Resources. The named .scn takes precedence. The older car.usdz or car.scn name also works for Velocita. A track file adds scenery only.
+For the web version, export the same model as binary glTF (**File → Export → glTF 2.0**, format .glb, +Y up) and save it as `web/assets/cars/Body_<id>.glb`. Name the paint material `paint` so each profile can recolour it, and name the brake light material `stop` so it lights up.
+
 6. Rebuild and check the preview, then test the suspension under braking. [CarLoader.swift](Sources/CarLoader.swift) centres and uniformly scales the model to fit the selected profile, keeping the chassis independent. If the arches do not align, edit the model or wheelbase. Unreadable files fall back to the built-in body.
 
 ## Sign with a free Apple Account using AltStore Classic on Windows

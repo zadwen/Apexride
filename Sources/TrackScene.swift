@@ -171,13 +171,26 @@ final class TrackScene {
         if let extra = asset("track") { root.addChildNode(extra) }
     }
     func updateSun(_ p: V,time: Double) {
-        // The shadow camera follows the car. Sky tint evolves on a slower clock.
-        let phase = Float(time)*0.015
+        // The shadow camera follows the car. Moving it by fractions of a
+        // shadow-map texel every frame made shadow edges crawl and shimmer at
+        // speed. Hold the sun direction in 0.25 s steps and snap the focus to
+        // whole texels in light space so static shadows stay pixel-stable.
+        let held = (time*4).rounded(.down)/4
+        let phase = Float(held)*0.015
         let warmth = (1-cos(phase))/2
-        sun.simdPosition = p+V(-30*cos(phase),43-25*warmth,21+10*sin(phase))
-        sun.look(at:SCNVector3(p))
-        guard time-lastLight > 0.25 else { return }
-        lastLight = time
+        let offset = V(-30*cos(phase),43-25*warmth,21+10*sin(phase))
+        let forward = simd_normalize(-offset)
+        let right = simd_normalize(simd_cross(forward,up))
+        let lift = simd_cross(right,forward)
+        let scale = Float(sun.light?.orthographicScale ?? 30)
+        let texel = 2*scale/Float(sun.light?.shadowMapSize.width ?? 1024)
+        let x = (simd_dot(p,right)/texel).rounded()*texel
+        let y = (simd_dot(p,lift)/texel).rounded()*texel
+        let focus = right*x+lift*y+forward*simd_dot(p,forward)
+        sun.simdPosition = focus+offset
+        sun.look(at:SCNVector3(focus))
+        guard held != lastLight else { return }
+        lastLight = held
         let k = CGFloat(warmth)
         sun.light?.color = UIColor(red:1,green:1-0.35*k,blue:0.96-0.56*k,alpha:1)
         sun.light?.intensity = 1360-450*k
