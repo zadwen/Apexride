@@ -3,10 +3,14 @@ Python 3, numpy, scipy and usd-core. Only prebuilt USDZ files ship to iOS.
 Coordinates are metres, +Y up and +Z forward. Materials are batched by name.
 """
 from pathlib import Path
-import math, tempfile
+import math, tempfile, sys, json, struct
 import numpy as np
 from scipy.interpolate import PchipInterpolator
-from pxr import Usd, UsdGeom, UsdShade, UsdUtils, Gf, Sdf, Vt
+# `python Tools/bodyshop.py --glb` writes the same meshes as binary glTF to
+# web/assets/cars for the browser build. That mode needs only numpy and scipy.
+GLB = '--glb' in sys.argv
+if not GLB:
+    from pxr import Usd, UsdGeom, UsdShade, UsdUtils, Gf, Sdf, Vt
 
 CARS = [
     # file, length, width, wheelbase, roof top, roof aft offset, paint
@@ -76,7 +80,50 @@ class Mesh:
         g[:,:,i]=cos(angle)*a-sin(angle)*b
         g[:,:,j]=sin(angle)*a+cos(angle)*b
         self.grid(mat,g+pos,wrap=True)
+    def save_glb(self,name):
+        # Binary glTF 2.0: one node and mesh per material so the browser can
+        # repaint 'paint' and find 'stop' for the brake lights by name.
+        blob=bytearray(); views=[]; accessors=[]; meshes=[]; materials=[]
+        def push(arr,target,comp,kind,bounds=False):
+            while len(blob)%4: blob.append(0)
+            data=arr.tobytes()
+            views.append(dict(buffer=0,byteOffset=len(blob),byteLength=len(data),target=target))
+            blob.extend(data)
+            acc=dict(bufferView=len(views)-1,componentType=comp,count=len(arr),type=kind)
+            if bounds: acc['min']=arr.min(0).tolist(); acc['max']=arr.max(0).tolist()
+            accessors.append(acc)
+            return len(accessors)-1
+        total=0
+        for mat,(pts,ns,tri) in self.parts.items():
+            total+=len(tri)
+            p=push(np.asarray(pts,dtype='<f4'),34962,5126,'VEC3',True)
+            n=push(np.asarray(ns,dtype='<f4'),34962,5126,'VEC3')
+            i=push(np.asarray(tri,dtype='<u4').ravel(),34963,5125,'SCALAR')
+            rgb,r,metal=MATS[mat]
+            col=[((rgb>>k&255)/255)**2.2 for k in (16,8,0)]
+            m=dict(name=mat,doubleSided=True,pbrMetallicRoughness=dict(
+                baseColorFactor=col+[1.0],metallicFactor=float(metal),roughnessFactor=float(r)))
+            if mat in ['led','stop','signal']: m['emissiveFactor']=[min(1.0,c*1.8) for c in col]
+            materials.append(m)
+            meshes.append(dict(name=mat,primitives=[dict(attributes=dict(POSITION=p,NORMAL=n),indices=i,material=len(materials)-1)]))
+        nodes=[dict(name=name,children=list(range(1,len(meshes)+1)))]
+        nodes+=[dict(name=mesh['name'],mesh=k) for k,mesh in enumerate(meshes)]
+        while len(blob)%4: blob.append(0)
+        doc=dict(asset=dict(version='2.0',generator='Apex Ridge bodyshop'),scene=0,scenes=[dict(nodes=[0])],
+                 nodes=nodes,meshes=meshes,materials=materials,accessors=accessors,bufferViews=views,
+                 buffers=[dict(byteLength=len(blob))])
+        text=json.dumps(doc,separators=(',',':')).encode()
+        text+=b' '*((4-len(text)%4)%4)
+        out=Path('web/assets/cars')
+        out.mkdir(parents=True,exist_ok=True)
+        file=out/(name+'.glb')
+        with open(file,'wb') as f:
+            f.write(struct.pack('<III',0x46546C67,2,12+8+len(text)+8+len(blob)))
+            f.write(struct.pack('<II',len(text),0x4E4F534A)); f.write(text)
+            f.write(struct.pack('<II',len(blob),0x004E4942)); f.write(bytes(blob))
+        print(file,total,'triangles',file.stat().st_size,'bytes',flush=True)
     def save(self,name):
+        if GLB: return self.save_glb(name)
         with tempfile.TemporaryDirectory() as folder:
             src=Path(folder)/(name+'.usdc')
             stage=Usd.Stage.CreateNew(str(src))

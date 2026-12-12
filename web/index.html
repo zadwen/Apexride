@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#070b14">
+  <meta name="description" content="Apex Ridge: a three-lap time trial on a 1,007 m mountain circuit. Web version.">
+  <title>Apex Ridge</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">
+    { "imports": {
+        "three": "./vendor/three/three.module.min.js",
+        "three/addons/": "./vendor/three/addons/"
+    } }
+  </script>
+</head>
+<body data-phase="loading">
+  <canvas id="game" aria-label="Apex Ridge race view"></canvas>
+
+  <div id="loading" class="screen">
+    <div class="brand"><span class="flag">⚑</span> APEX RIDGE</div>
+    <div class="spinner" aria-hidden="true"></div>
+    <p id="load-text">Starting engine</p>
+  </div>
+
+  <!-- Garage -->
+  <section id="menu" class="screen" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="flag">⚑</span> APEX RIDGE</div>
+      <div class="chips">
+        <button class="chip radio" title="Next radio track"><span class="wave">∿</span> <span class="radio-name">Overcrest</span></button>
+        <button class="chip mute" aria-pressed="true">SOUND ON</button>
+        <button class="chip quality" title="Graphics quality">HIGH 60</button>
+      </div>
+    </header>
+    <div class="garage">
+      <div class="specs">
+        <div class="tabs">
+          <button class="tab" data-fancy="0">GT</button>
+          <button class="tab" data-fancy="1">FANCY</button>
+        </div>
+        <h1 id="car-name">Velocita GT</h1>
+        <p id="car-sub" class="accent">GT / 1,390 KG / 435 NM</p>
+        <div class="metric" id="m-speed"><span>SPEED</span><b id="m-speed-n">0</b><i></i></div>
+        <div class="metric" id="m-accel"><span>ACCELERATION</span><b id="m-accel-n">0</b><i></i></div>
+        <div class="metric" id="m-handling"><span>HANDLING</span><b id="m-handling-n">0</b><i></i></div>
+        <p class="note">Bars compare tuning values, not measured performance.</p>
+      </div>
+      <div class="stage">
+        <div id="car-num" class="ghost">01</div>
+        <button id="prev" class="arrow" aria-label="Previous car">‹</button>
+        <button id="next" class="arrow" aria-label="Next car">›</button>
+      </div>
+    </div>
+    <div id="cards" class="cards"></div>
+    <footer class="bottombar">
+      <div class="trackinfo">
+        <b>RIDGE CIRCUIT  /  3 LAPS</b>
+        <span id="best">TIME TRIAL • 1.007 KM</span>
+      </div>
+      <p class="keys">Keys: ←→ / A D steer · ↑ / W gas · ↓ / S brake · Space drift · R recover · Esc pause · Q E switch car</p>
+      <button id="start" class="go">START TRIAL <span>⚑</span></button>
+    </footer>
+  </section>
+
+  <!-- HUD -->
+  <section id="hud" hidden>
+    <div class="hud-top">
+      <div class="capsule">
+        <b id="h-lap" class="accent-lime">LAP 1/3</b>
+        <span id="h-time">00:00.000</span>
+        <span class="grow"></span>
+        <small id="h-pct">P1/1 • 0%</small>
+        <button id="h-recover" class="icon" aria-label="Recover, two second penalty" title="Recover (R) +2 s">↺</button>
+        <button id="h-pause" class="icon" aria-label="Pause" title="Pause (Esc)">❚❚</button>
+      </div>
+      <div id="h-bar" class="bar"><i></i></div>
+      <div class="hud-row">
+        <button class="chip radio"><span class="wave">∿</span> <span class="radio-name">Overcrest</span></button>
+        <span id="h-fps" class="chip" hidden>60 FPS</span>
+        <span class="grow"></span>
+        <div class="speedo">
+          <b id="h-speed">0</b>
+          <div><small id="h-gear" class="accent-lime">KM/H G1</small><div id="h-rpm" class="bar rpm"><i></i></div></div>
+        </div>
+      </div>
+      <div id="h-warn" class="warn" hidden>LOW GRIP</div>
+    </div>
+    <div id="h-count" class="countdown" hidden>3</div>
+    <div class="touch">
+      <div class="pad">
+        <button data-hold="left" aria-label="Steer left">‹<small>LEFT</small></button>
+        <button data-hold="right" aria-label="Steer right">›<small>RIGHT</small></button>
+      </div>
+      <div class="pad">
+        <button data-hold="drift" aria-label="Drift">Ⓟ<small>DRIFT</small></button>
+        <button data-hold="brake" aria-label="Brake">–<small>BRAKE</small></button>
+        <button data-hold="gas" class="gas" aria-label="Gas">˄<small>GAS</small></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Pause / finish -->
+  <section id="panel" hidden>
+    <div class="panel-body">
+      <p class="eyebrow">01   /   RIDGE CIRCUIT</p>
+      <h2 id="p-title">PAUSED</h2>
+      <p id="p-total" class="accent-lime big" hidden></p>
+      <ul id="p-splits"></ul>
+      <p id="p-info">TIME TRIAL  /  3 LAPS  /  1007 M</p>
+      <p id="p-best"></p>
+      <div id="p-options" class="row">
+        <button class="chip quality">HIGH 60</button>
+        <button class="chip mute">SOUND ON</button>
+        <button class="chip fps-toggle">SHOW FPS</button>
+      </div>
+      <button id="p-go" class="go">RESUME <span>→</span></button>
+      <div class="row">
+        <button id="p-menu" class="link">MAIN MENU</button>
+        <button id="p-restart" class="link">RESTART</button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
