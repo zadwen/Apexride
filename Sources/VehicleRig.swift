@@ -113,3 +113,33 @@ final class VehicleRig {
         body.applyForce(SCNVector3(drag-SIMD3<Float>(0,downforce,0)),asImpulse:false)
     }
 }
+
+enum RoadMesh {
+    // One welded mesh from shoulder to shoulder. Each visual strip used to
+    // be a separate collision body with a seam right under the outside wheel.
+    static func add(to scene: SCNScene, path: [SIMD3<Float>], sides: [SIMD3<Float>], loop: Bool) {
+        let count = path.count
+        var points = [SCNVector3](), indices = [Int32]()
+        let widths: [Float] = [-11,-8,-6,-4,-2,0,2,4,6,8,11]
+        for i in path.indices {
+            for x in widths { points.append(SCNVector3(path[i]+sides[i]*x)) }
+            if i == count-1 && !loop { break }
+            for j in 0..<(widths.count-1) {
+                let a = Int32(i*widths.count+j)
+                let b = Int32(((i+1)%count)*widths.count+j)
+                indices += [a,b,a+1,b,b+1,a+1]
+            }
+        }
+        let mesh = SCNGeometry(sources:[SCNGeometrySource(vertices:points)],elements:[SCNGeometryElement(indices:indices,primitiveType:.triangles)])
+        let shape = SCNPhysicsShape(geometry:mesh,options:[.type:SCNPhysicsShape.ShapeType.concavePolyhedron])
+        let floor = SCNNode()
+        floor.name = "road"
+        let body = SCNPhysicsBody(type:.static,shape:shape)
+        body.categoryBitMask = Layer.road
+        body.collisionBitMask = Layer.car | Layer.road
+        body.restitution = 0
+        floor.physicsBody = body
+        scene.rootNode.addChildNode(floor)
+    }
+
+}
