@@ -8,26 +8,37 @@ struct ApexApp: App {
 
 struct World: UIViewRepresentable, Equatable {
     static func == (lhs: World,rhs: World) -> Bool {
-        lhs.track === rhs.track && lhs.reduced == rhs.reduced && lhs.phase == rhs.phase
+        lhs.session === rhs.session && lhs.reduced == rhs.reduced && lhs.phase == rhs.phase
     }
-    let track: TrackScene
+    let session: DriveSession
+    var track: TrackScene { session.track }
     let reduced: Bool
     let phase: Phase
     var playing: Bool { phase == .countdown || phase == .racing }
     func makeUIView(context: Context) -> SCNView {
         let v = SCNView(frame: .zero,options: nil)
         v.scene = track.scene
+        v.delegate = session
+        v.isJitteringEnabled = false
         v.pointOfView = track.camera
         v.autoenablesDefaultLighting = false
         v.isUserInteractionEnabled = false
         return v
     }
     func updateUIView(_ v: SCNView,context: Context) {
-        let scale = min(UIScreen.main.scale,reduced ? 1.25 : 2)
+        let scale = min(UIScreen.main.scale,reduced ? 1.15 : 1.75)
         if v.contentScaleFactor != scale { v.contentScaleFactor = scale }
         v.preferredFramesPerSecond = reduced ? 30 : 60
-        v.antialiasingMode = reduced ? .none : .multisampling2X
+        v.antialiasingMode = reduced ? .none : .multisampling4X
         track.sun.light?.castsShadow = !reduced
+        // Built-in SceneKit post-processing uses the same render pass graph.
+        let lens = track.camera.camera
+        lens?.wantsHDR = !reduced
+        lens?.wantsExposureAdaptation = false
+        lens?.bloomIntensity = reduced ? 0 : 0.26
+        lens?.bloomThreshold = 1.25
+        lens?.motionBlurIntensity = reduced ? 0 : 0.12
+        track.scene.isPaused = !playing
         v.isPlaying = playing
         if !playing { v.setNeedsDisplay() }
     }
@@ -38,10 +49,13 @@ struct GameView: View {
     @Environment(\.scenePhase) var activity
     var body: some View {
         ZStack {
-            World(track: race.track,reduced: race.reduced,phase: race.phase)
-                .equatable().ignoresSafeArea()
+            if let session = race.session {
+                World(session:session,reduced:race.reduced,phase:race.phase)
+                    .equatable().id(ObjectIdentifier(session)).ignoresSafeArea()
+            }
             switch race.phase {
-            case .racing,.countdown: HUDView(race: race)
+            case .menu: CarSelectionView(race:race)
+            case .racing,.countdown: HUDView(race:race)
             default: panel
             }
         }
@@ -52,7 +66,7 @@ struct GameView: View {
         .onAppear { race.attach(); UIApplication.shared.isIdleTimerDisabled = true }
         .onDisappear { race.detach(); UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: activity) { _, state in
-            if state != .active { race.pause() }
+            race.activity(state == .active)
             UIApplication.shared.isIdleTimerDisabled = state == .active
         }
     }
@@ -63,27 +77,27 @@ struct GameView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading,spacing: 11) {
                     Text("01   /   RIDGE CIRCUIT").tracking(3).font(.caption.bold()).foregroundStyle(lime)
-                    Text(race.phase == .menu ? "APEX" : (race.phase == .paused ? "PAUSED" : "FINISH"))
+                    Text(race.phase == .paused ? "PAUSED" : "FINISH")
                         .font(.system(size: 52,weight: .black,design: .rounded)).italic()
                     if race.phase == .finished {
-                        Text(clockText(race.timing.total)).font(.title.bold()).foregroundStyle(lime)
-                        ForEach(race.timing.splits.indices,id: \.self) { i in
-                            Text("LAP  0\(i+1)      " + clockText(race.timing.splits[i]))
+                        Text(clockText(race.dash.timing.total)).font(.title.bold()).foregroundStyle(lime)
+                        ForEach(race.dash.timing.splits.indices,id: \.self) { i in
+                            Text("LAP  0\(i+1)      " + clockText(race.dash.timing.splits[i]))
                         }
                     } else {
-                        Text("TIME TRIAL    /    3 LAPS    /    \(Int(race.track.length)) M")
+                        Text("TIME TRIAL    /    3 LAPS    /    \(Int(race.session?.track.length ?? 1007)) M")
                             .font(.caption.bold())
                     }
                     if race.best > 0 { Text("BEST    "+clockText(race.best)).font(.footnote) }
                     if race.phase != .finished {
                         HStack {
                             Button(race.reduced ? "ECO  30" : "HIGH  60") { race.reduced.toggle() }
-                            Button(race.muted ? "SOUND OFF" : "SOUND ON") { race.muted.toggle() }
+                            Button(race.muted ? "SOUND OFF" : "SOUND ON") { race.muted.toggle(); race.configureAudio() }
                         }.buttonStyle(.bordered).font(.caption.bold())
                     }
                     Button(action: { if race.phase == .paused { race.resume() } else { race.start() } }) {
                         HStack {
-                            Text(race.phase == .paused ? "RESUME" : (race.phase == .menu ? "START TRIAL" : "RACE AGAIN"))
+                            Text(race.phase == .paused ? "RESUME" : ("RACE AGAIN"))
                             Spacer()
                             Image(systemName: "arrow.right")
                         }
@@ -114,7 +128,7 @@ struct Hold: View {
             Image(systemName: symbol).font(.title2.bold())
             Text(label).font(.system(size: 10,weight: .heavy))
         }
-        .frame(width: 65,height: key == .gas ? 94 : 70)
+        .frame(width: UIScreen.main.bounds.width < 725 ? 52 : 65,height: key == .gas ? 94 : 70)
         .foregroundStyle(down || key == .gas ? Color.black : Color.white)
         .background(down ? Color.white : (key == .gas ? lime : Color.black.opacity(0.65)),
                     in: RoundedRectangle(cornerRadius: 18))
@@ -122,8 +136,8 @@ struct Hold: View {
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).updating($down) { _,state,_ in state = true })
         .onChange(of: down) { _,value in
-            if value { race.keys.insert(key) } else { race.keys.remove(key) }
-        }.onDisappear { race.keys.remove(key) }
+            race.session?.hold(key,value)
+        }.onDisappear { race.session?.hold(key,false) }
     }
 }
 struct HUDView: View {
@@ -132,20 +146,28 @@ struct HUDView: View {
         ZStack {
             VStack {
                 HStack(spacing: 13) {
-                    Text("LAP \(race.timing.lap)/3").foregroundStyle(lime)
-                    Text(clockText(race.timing.elapsed))
+                    Text("LAP \(race.dash.timing.lap)/3").foregroundStyle(lime)
+                    Text(clockText(race.dash.timing.elapsed))
                     Spacer()
-                    Text("P1/1   •   \(Int(race.fraction*100))%").font(.caption.bold())
-                    Button { race.recover() } label: {
+                    Text("P1/1   •   \(Int(race.dash.fraction*100))%").font(.caption.bold())
+                    Button { race.session?.requestRecovery() } label: {
                         Image(systemName: "arrow.counterclockwise").frame(width: 44,height: 44)
                     }.disabled(race.phase == .countdown).accessibilityLabel("Recover, two second penalty")
                     Button { race.pause() } label: {
                         Image(systemName: "pause.fill").frame(width: 44,height: 44)
                     }
                 }.padding(.horizontal,12).background(.black.opacity(0.68),in: Capsule())
-                ProgressView(value: Double(race.fraction)).tint(lime)
-                if race.wrongWay || race.offRoad {
-                    Text(race.wrongWay ? "WRONG WAY" : "LOW GRIP").padding(6).background(.black.opacity(0.75))
+                ProgressView(value: Double(race.dash.fraction)).tint(lime)
+                HStack {
+                    Button { race.nextSong() } label: {
+                        Label(race.songName,systemImage:"waveform").font(.caption.bold()).padding(8)
+                            .background(.black.opacity(0.62),in:Capsule())
+                    }.disabled(race.muted)
+                    Spacer()
+                    Text(race.spec.name).font(.caption.bold()).italic().shadow(radius:2)
+                }
+                if race.dash.wrongWay || race.dash.offRoad {
+                    Text(race.dash.wrongWay ? "WRONG WAY" : "LOW GRIP").padding(6).background(.black.opacity(0.75))
                 }
                 Spacer()
                 HStack(alignment: .bottom,spacing: 9) {
@@ -153,8 +175,9 @@ struct HUDView: View {
                     Hold(race: race,key: .right,symbol: "chevron.right",label: "RIGHT")
                     Spacer()
                     VStack(spacing: 0) {
-                        Text("\(Int(race.car.speed*3.6))").font(.system(size: 38,weight: .black)).italic()
-                        Text("KM/H   G\(race.car.gear)").font(.caption.bold()).foregroundStyle(lime)
+                        ProgressView(value:min(1,Double(race.dash.rpm)/7900)).tint(race.dash.rpm>6900 ? .red : lime).frame(width:66)
+                        Text("\(Int(race.dash.speed*3.6))").font(.system(size: 38,weight: .black)).italic()
+                        Text("KM/H   G\(race.dash.gear)").font(.caption.bold()).foregroundStyle(lime)
                     }.shadow(radius: 3).padding(8).background(.black.opacity(0.58),in: RoundedRectangle(cornerRadius: 14))
                     Spacer()
                     Hold(race: race,key: .drift,symbol: "parkingsign.circle",label: "DRIFT")
@@ -162,8 +185,8 @@ struct HUDView: View {
                     Hold(race: race,key: .gas,symbol: "chevron.up",label: "GAS")
                 }
             }.padding(10)
-            if race.phase == .countdown || (race.timing.lap == 1 && race.timing.elapsed < 0.8) {
-                Text(race.phase == .countdown ? String(max(1,Int(ceil(race.countdown)))) : "GO")
+            if race.phase == .countdown || (race.dash.timing.lap == 1 && race.dash.timing.elapsed < 0.8) {
+                Text(race.phase == .countdown ? String(max(1,Int(ceil(race.dash.countdown)))) : "GO")
                     .font(.system(size: 88,weight: .black)).italic().foregroundStyle(lime).shadow(radius: 8)
                     .allowsHitTesting(false)
             }

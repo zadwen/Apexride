@@ -5,163 +5,255 @@ import simd
 
 enum Phase { case menu, countdown, racing, paused, finished }
 enum Key: Hashable { case left, right, gas, brake, drift }
-
-final class Race: NSObject, ObservableObject {
-    let track = TrackScene()
-    private(set) var car: VehicleController!
-    private let sound = RaceAudio()
-    @Published var phase = Phase.menu
-    @Published var reduced = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @Published var muted = false
-    @Published var best = UserDefaults.standard.double(forKey: "ridge.best3")
-    var keys = Set<Key>()
+struct Dashboard {
     var timing = Timing()
     var countdown = 3.0
     var fraction: Float = 0
     var wrongWay = false
     var offRoad = false
-    private var link: CADisplayLink?
-    private var last = 0.0, refresh = 0.0, impactTime = 0.0
-    private var was = Phase.racing
-    private var menuButton = false
-    private var oldVelocity = V.zero
-    private var eye = V.zero
-    private var heading = V(0,0,1)
-    override init() {
+    var speed: Float = 0
+    var gear = 1
+    var rpm: Float = 0
+    var slip: Float = 0
+    var impact = false
+    var finished = false
+}
+
+// The renderer owns all live car state. Only value snapshots cross to SwiftUI.
+final class DriveSession: NSObject, SCNSceneRendererDelegate, SCNPhysicsContactDelegate {
+    let track: TrackScene
+    let car: VehicleController
+    private let mutex = NSLock()
+    private var keys = Set<Key>()
+    private var recovery = false, resetClock = true, running = true
+    private var previous: TimeInterval?
+    private var dashboard = Dashboard()
+    private var chase = ChaseCamera()
+    private var step: Float = 0
+    private var refresh = -1.0, lastHit = -1.0, daylight = 0.0
+    private var railContact = false
+    private var activeFrame = false
+    var onFrame: ((Dashboard)->Void)?
+
+    init(track: TrackScene,spec: CarSpec) {
+        self.track = track
+        car = VehicleController(track.scene,spec:spec)
         super.init()
-        car = VehicleController(track.scene)
-        track.scene.isPaused = true
-        showMenu()
-    }
-    func attach() {
-        guard link == nil else { return }
-        let display = CADisplayLink(target: self,selector: #selector(tick(_:)))
-        display.preferredFramesPerSecond = 60
-        display.add(to: .main,forMode: .common)
-        link = display
-    }
-    func detach() { link?.invalidate(); link = nil; sound.stop() }
-    func showMenu() {
-        keys.removeAll()
-        sound.stop()
-        track.scene.isPaused = true
-        phase = .menu
-        car.reset(track.path[0],0)
-        track.camera.simdPosition = V(-3.7,1.45,-5.3)
-        track.camera.look(at: SCNVector3(0,0.65,0.3))
-        light(.zero)
-    }
-    func start() {
-        keys.removeAll()
-        timing = Timing()
-        fraction = 0
-        wrongWay = false
-        offRoad = false
-        countdown = 3
+        track.scene.physicsWorld.contactDelegate = self
         recover()
-        phase = .countdown
-        last = 0
-        track.scene.isPaused = false
-        if !muted { sound.start() }
     }
-    func pause() {
-        guard phase == .racing || phase == .countdown else { return }
-        was = phase
-        phase = .paused
-        track.scene.isPaused = true
+    func unregister() {
+        track.scene.physicsWorld.contactDelegate = nil
+        track.scene.physicsWorld.removeBehavior(car.rig.vehicle)
+        car.rig.chassis.removeFromParentNode()
+    }
+    func hold(_ key: Key,_ value: Bool) {
+        mutex.lock(); defer { mutex.unlock() }
+        if value && running { keys.insert(key) } else { keys.remove(key) }
+    }
+    func setRunning(_ enabled: Bool) {
+        mutex.lock()
+        running = enabled
+        resetClock = true
         keys.removeAll()
-        sound.stop()
+        mutex.unlock()
     }
-    func resume() {
-        phase = was
-        last = 0
-        track.scene.isPaused = false
-        if !muted { sound.start() }
+    func requestRecovery() { mutex.lock(); recovery = true; mutex.unlock() }
+    private func recover() {
+        let i = dashboard.timing.previous
+        let p = track.path[i], direction = track.tangent(i)
+        car.reset(p,direction)
+        chase = ChaseCamera()
+        chase.follow(track.camera,position:p+up*VehicleRig.rideHeight,forward:direction,speed:0,dt:0)
+        daylight += 0.001
+        track.updateSun(p,time:daylight)
+        dashboard.offRoad = false
+        dashboard.wrongWay = false
+        if dashboard.countdown <= 0 { dashboard.timing.elapsed += 2 }
     }
-    func recover() {
-        let i = timing.previous
-        if phase == .racing && countdown <= 0 { timing.elapsed += 2 }
-        car.reset(track.path[i],track.yaw(i))
-        heading = track.tangent(i)
-        oldVelocity = .zero
-        chase(track.path[i]+up*0.72,heading,1)
+    func physicsWorld(_ world: SCNPhysicsWorld,didBegin contact: SCNPhysicsContact) {
+        if contact.nodeA.name == "rail" || contact.nodeB.name == "rail" { railContact = true }
     }
-    private func light(_ p: V) {
-        track.sun.simdPosition = p+V(-23,42,18)
-        track.sun.look(at: SCNVector3(p))
-    }
-    private func chase(_ p: V,_ f: V,_ dt: Float) {
-        heading = simd_normalize(heading+(f-heading)*min(1,dt*6))
-        let distance = 6.6+car.speed*0.026
-        eye += (p-heading*distance+up*2.7-eye)*min(1,dt*14)
-        track.camera.simdPosition = eye
-        track.camera.look(at: SCNVector3(p+heading*4+up*0.56))
-        light(p)
-    }
-    @objc private func tick(_ display: CADisplayLink) {
-        let now = display.timestamp
-        let pad = GCController.controllers().first?.extendedGamepad
-        let pressed = pad?.buttonMenu.isPressed ?? false
-        if pressed && !menuButton {
-            switch phase {
-            case .paused: resume()
-            case .racing,.countdown: pause()
-            default: start()
-            }
+    func renderer(_ renderer: SCNSceneRenderer,updateAtTime now: TimeInterval) {
+        activeFrame = false
+        mutex.lock()
+        let held = keys, shouldReset = recovery, run = running
+        if resetClock { previous = nil }
+        resetClock = false
+        recovery = false
+        mutex.unlock()
+        guard run && !dashboard.finished else { return }
+        if let prior = previous, now <= prior { return }
+        let elapsed = max(0,now-(previous ?? now))
+        previous = now
+        activeFrame = true
+        step = Float(min(elapsed,0.05))
+        daylight += Double(step)
+        if shouldReset { recover() }
+        var input = Controls()
+        if dashboard.countdown > 0 {
+            dashboard.countdown -= elapsed
+            input.brake = 1
+            if dashboard.countdown <= 0 { dashboard.timing.elapsed = -dashboard.countdown }
+        } else {
+            dashboard.timing.elapsed += elapsed
+            let pad = GCController.controllers().first?.extendedGamepad
+            let axis = pad?.leftThumbstick.xAxis.value ?? 0
+            input.steer = held.contains(.left) ? 1 : (held.contains(.right) ? -1 : (abs(axis) > 0.09 ? -axis : 0))
+            input.gas = held.contains(.gas) ? 1 : (pad?.rightTrigger.value ?? 0)
+            input.brake = held.contains(.brake) ? 1 : (pad?.leftTrigger.value ?? 0)
+            input.drift = held.contains(.drift) || (pad?.buttonA.isPressed ?? false)
+            if input.brake > 0.1 { input.gas = 0 }
         }
-        menuButton = pressed
-        guard phase == .racing || phase == .countdown else { return }
-        let seconds = last == 0 ? 0 : max(0,now-last)
-        last = now
-        let dt = Float(min(0.05,seconds))
-        let p = car.chassis.presentation.simdWorldPosition
-        let f = car.chassis.presentation.simdOrientation.act(V(0,0,1))
-        let velocity = V(car.body.velocity)
-        var index = timing.previous
-        var nearest = Float.infinity
-        for i in track.path.indices {
+        if !shouldReset {
+            let i = dashboard.timing.previous
+            let offset = simd_dot(car.rig.chassis.presentation.simdWorldPosition-track.path[i],track.sides[i])
+            if car.guardRail(offset,side:track.sides[i],dt:step) { railContact = true }
+        }
+        car.rig.drive(input,dt:step,grass:dashboard.offRoad)
+    }
+
+    func renderer(_ renderer: SCNSceneRenderer,didSimulatePhysicsAtTime now: TimeInterval) {
+        guard activeFrame else { return }
+        activeFrame = false
+        let presentation = car.rig.chassis.presentation
+        let p = presentation.simdWorldPosition
+        let f = presentation.simdOrientation.act(V(0,0,1))
+        let count = track.count
+        var nearest = Float.infinity, index = dashboard.timing.previous
+        // Coast-to-coast recovery is explicit, so normal tracking only needs
+        // nearby segments. Keep the previous index fixed throughout the scan.
+        let start = index
+        for delta in -15...15 {
+            let i = (start+delta+count)%count
             let d = simd_distance_squared(p,track.path[i])
             if d < nearest { nearest = d; index = i }
         }
-        if nearest > 225 || car.chassis.presentation.simdWorldUp.y < 0.15 {
-            recover()
-            return
-        }
+        guard nearest < 225 && presentation.simdWorldUp.y > 0.15 else { recover(); return }
         let offset = abs(simd_dot(p-track.path[index],track.sides[index]))
-        offRoad = offset > 6
-        wrongWay = simd_dot(velocity,track.tangent(index)) < -3
-        var input = Controls()
-        if phase == .countdown {
-            countdown -= seconds
-            input.brake = 1
-            if countdown <= 0 { phase = .racing; timing.elapsed = -countdown }
-        } else {
-            timing.elapsed += seconds
-            if timing.visit(index,count: track.count) {
-                phase = .finished
-                track.scene.isPaused = true
-                sound.stop()
-                keys.removeAll()
-                if best == 0 || timing.total < best {
-                    best = timing.total
-                    UserDefaults.standard.set(best,forKey: "ridge.best3")
-                }
-                return
-            }
-            fraction = timing.progress < 0 ? 0 : track.distances[timing.progress]/track.length
-            let axis = pad?.leftThumbstick.xAxis.value ?? 0
-            input.steer = keys.contains(.left) ? 1 : (keys.contains(.right) ? -1 : (abs(axis) > 0.09 ? -axis : 0))
-            input.gas = keys.contains(.gas) ? 1 : (pad?.rightTrigger.value ?? 0)
-            input.brake = keys.contains(.brake) ? 1 : (pad?.leftTrigger.value ?? 0)
-            input.drift = keys.contains(.drift) || (pad?.buttonA.isPressed ?? false)
-            if input.brake > 0.1 { input.gas = 0 }
+        dashboard.offRoad = offset > (dashboard.offRoad ? 5.85 : 6.1)
+        dashboard.wrongWay = simd_dot(V(car.rig.body.velocity),track.tangent(index)) < -3
+        if dashboard.countdown <= 0 {
+            dashboard.finished = dashboard.timing.visit(index,count:count)
+            dashboard.fraction = dashboard.finished ? 1 : track.distances[max(0,dashboard.timing.progress)]/track.length
         }
-        car.update(input,dt: dt,grass: offRoad)
-        let impact = offset > 8 && simd_distance(oldVelocity,velocity) > 2 && now-impactTime > 0.35
-        if impact { impactTime = now }
-        oldVelocity = velocity
-        sound.mix(car.rpm,car.slide,impact: impact)
-        chase(p,f,dt)
-        if now-refresh > 1.0/24 { objectWillChange.send(); refresh = now }
+        car.afterPhysics(dt:step,grass:dashboard.offRoad)
+        chase.follow(track.camera,position:p,forward:f,speed:car.speed,dt:step)
+        track.updateSun(p,time:daylight)
+        if railContact && now-lastHit > 0.35 && car.speed > 2 {
+            dashboard.impact = true
+            lastHit = now
+        }
+        railContact = false
+        if now-refresh >= 1.0/24 || dashboard.finished {
+            refresh = now
+            dashboard.speed = car.speed
+            dashboard.gear = car.rig.dynamics.gear
+            dashboard.rpm = car.rig.dynamics.rpm
+            dashboard.slip = car.slide
+            let value = dashboard
+            dashboard.impact = false
+            DispatchQueue.main.async { [weak self] in self?.onFrame?(value) }
+        }
+    }
+}
+
+final class Race: NSObject, ObservableObject {
+    @Published var phase = Phase.menu
+    @Published var reduced = ProcessInfo.processInfo.isLowPowerModeEnabled
+    @Published var muted = false
+    @Published var best = UserDefaults.standard.double(forKey:"ridge.best3")
+    @Published private(set) var dash = Dashboard()
+    @Published var selection = UserDefaults.standard.integer(forKey:"ridge.car")
+    @Published var song = UserDefaults.standard.integer(forKey:"ridge.radio")
+    private(set) var session: DriveSession?
+    private let sound = RaceAudio()
+    private let radio = Radio()
+    private var active = true
+    private var observer: NSObjectProtocol?
+    var spec: CarSpec { CarSpec.garage[selection] }
+    var songName: String { song < 0 ? "Radio off" : Radio.tracks[song].1 }
+
+    func attach() {
+        radio.onTrack = { [weak self] id in self?.song = id }
+        configureAudio()
+        for pad in GCController.controllers() { bind(pad) }
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(forName:.GCControllerDidConnect,object:nil,queue:.main) { [weak self] note in
+                if let pad = note.object as? GCController { self?.bind(pad) }
+            }
+        }
+    }
+    private func bind(_ controller: GCController) {
+        controller.extendedGamepad?.buttonMenu.pressedChangedHandler = { [weak self] _,_,pressed in
+            guard pressed else { return }
+            DispatchQueue.main.async {
+                guard let self = self, self.active else { return }
+                switch self.phase {
+                case .paused: self.resume()
+                case .racing,.countdown: self.pause()
+                default: self.start()
+                }
+            }
+        }
+    }
+    func detach() {
+        if let observer = observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        activity(false)
+    }
+    func activity(_ live: Bool) {
+        active = live
+        if !live { pause() }
+        configureAudio()
+    }
+    func nextSong() {
+        song = song == Radio.tracks.count-1 ? -1 : song+1
+        UserDefaults.standard.set(song,forKey:"ridge.radio")
+        configureAudio()
+    }
+    func configureAudio() {
+        radio.configure(song,enabled:!muted,active:active && phase != .paused)
+        if !muted && active && (phase == .racing || phase == .countdown) { sound.start() }
+        else { sound.stop() }
+    }
+    func showMenu() {
+        session?.setRunning(false)
+        session = nil
+        phase = .menu
+        configureAudio()
+    }
+    func start() {
+        UserDefaults.standard.set(selection,forKey:"ridge.car")
+        let next = DriveSession(track:TrackScene(),spec:spec)
+        next.onFrame = { [weak self,weak next] frame in
+            guard let self = self,self.session === next,self.phase == .countdown || self.phase == .racing else { return }
+            self.dash = frame
+            self.sound.mix(frame.rpm,frame.slip,impact:frame.impact)
+            if frame.finished {
+                self.phase = .finished
+                next?.setRunning(false)
+                if self.best == 0 || frame.timing.total < self.best {
+                    self.best = frame.timing.total
+                    UserDefaults.standard.set(self.best,forKey:"ridge.best3")
+                }
+                self.configureAudio()
+            } else if self.phase == .countdown && frame.countdown <= 0 { self.phase = .racing }
+        }
+        session = next
+        dash = Dashboard()
+        phase = .countdown
+        configureAudio()
+    }
+    func pause() {
+        guard phase == .racing || phase == .countdown else { return }
+        session?.setRunning(false)
+        phase = .paused
+        configureAudio()
+    }
+    func resume() {
+        session?.setRunning(true)
+        phase = dash.countdown > 0 ? .countdown : .racing
+        configureAudio()
     }
 }

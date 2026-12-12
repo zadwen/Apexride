@@ -1,5 +1,7 @@
 # Apex Ridge
 
+<img src="Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="Apex Ridge sports car icon" width="100" height="100">
+
 A native 3D time-trial racer for iPhone and iPad. Drive a rear-wheel-drive coupe around a 1,007 m circuit, manage grip through the bends and beat your best three-lap time.
 
 **iOS 17+** · **SwiftUI** · **SceneKit** · **GameController** · **AVFoundation**
@@ -40,7 +42,7 @@ The chassis weighs 1,320 kg. Initial thrust is 9,200 N divided across both rear 
 
 High requests 60 fps, 2x MSAA, at most 2x screen scale and a 1024 shadow map. Eco requests 30 fps at up to 1.25x scale without MSAA or shadows. Eco is preselected in Low Power Mode. Physics uses a 1/120 s step. Verify performance on hardware before treating these targets as measured results.
 
-For a first device test, verify the countdown holds the starting car, both steering directions, simultaneous throttle, rail contact, off-road dust and grip, pause during countdown, background and resume, reset penalty, three splits and persistence after reopening. Test each graphics mode after several laps to check thermal performance. Verify sound with Silent Mode off. A generic icon is expected.
+For a first device test, verify the countdown holds the starting car, both steering directions, simultaneous throttle, rail contact, off-road dust and grip, pause during countdown, background and resume, reset penalty, three splits and persistence after reopening. Test each graphics mode after several laps to check thermal performance. Verify sound with Silent Mode off.
 
 ## Optional Blender assets
 

@@ -50,8 +50,8 @@ final class RaceAudio {
     }
     func mix(_ rpm: Float,_ slip: Float,impact: Bool) {
         guard engine.isRunning else { return }
-        pitch.rate = 0.78+rpm*2.7
-        tires.volume = slip*0.28
+        pitch.rate = 0.7+min(1,rpm/7900)*2.95
+        tires.volume = slip*0.23
         if impact {
             hit.scheduleBuffer(samples[2],at: nil,options: .interrupts)
             hit.play()
@@ -60,5 +60,36 @@ final class RaceAudio {
     func stop() {
         for node in [motor,tires,hit] { node.stop() }
         engine.stop()
+    }
+}
+
+// The radio uses local stereo AAC files. No networking or audio decoding in
+// the renderer callbacks. AVAudioPlayer handles the soundtrack independently.
+final class Radio: NSObject, AVAudioPlayerDelegate {
+    static let tracks = [("Overcrest","Overcrest"),("SaltLight","Salt Light"),("NightSector","Night Sector")]
+    private var player: AVAudioPlayer?
+    private(set) var index = 0
+    private var enabled = true
+    private var active = false
+    var onTrack: ((Int)->Void)?
+    func configure(_ id: Int,enabled: Bool,active: Bool) {
+        self.enabled = enabled
+        self.active = active
+        if id != index { player?.stop(); player = nil; index = id }
+        guard index >= 0, enabled, active else { player?.pause(); return }
+        if player == nil, let url = Bundle.main.url(forResource:Self.tracks[index].0,withExtension:"m4a") {
+            try? AVAudioSession.sharedInstance().setCategory(.ambient)
+            player = try? AVAudioPlayer(contentsOf:url)
+            player?.delegate = self
+            player?.volume = 0.36
+            player?.prepareToPlay()
+        }
+        if player?.isPlaying == false { player?.play() }
+    }
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer,successfully flag: Bool) {
+        guard player === self.player && active && enabled else { return }
+        let next = (index+1)%Self.tracks.count
+        configure(next,enabled:true,active:true)
+        onTrack?(next)
     }
 }

@@ -9,6 +9,7 @@ on:
       - 'Apex.xcodeproj/**'
       - 'Info.plist'
       - 'Assets/**'
+      - 'Assets.xcassets/**'
       - 'build.sh'
       - '.github/workflows/ios.yml'
 permissions:

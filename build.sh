@@ -13,10 +13,20 @@ xcodebuild -project Apex.xcodeproj -target Apex -configuration Release \
 mkdir "$OUT/Payload"
 app="$OUT/Payload/Apex.app"
 cp -R "$OUT/apps/Apex.app" "$app"
-for model in car.scn track.scn car.usdz track.usdz; do
-  if [ -f "Assets/$model" ]; then cp "Assets/$model" "$app/"; fi
+for model in Assets/*.scn Assets/*.usdz; do
+  if [ -f "$model" ]; then cp "$model" "$app/"; fi
 done
 plutil -lint "$app/Info.plist"
+# Check the actual compiled app, including icon metadata for both device families.
+test -s "$app/Assets.car"
+for icons in CFBundleIcons 'CFBundleIcons~ipad'; do
+  name=$(/usr/libexec/PlistBuddy -c "Print :$icons:CFBundlePrimaryIcon:CFBundleIconName" "$app/Info.plist")
+  test "$name" = AppIcon
+  echo "$icons primary icon: $name"
+done
+for asset in Ridge.hdr Overcrest.m4a NightSector.m4a SaltLight.m4a; do
+  test -s "$app/$asset"
+done
 test -x "$app/Apex"
 lipo "$app/Apex" -verify_arch arm64
 (cd "$OUT" && /usr/bin/zip -qr Apex.ipa Payload)

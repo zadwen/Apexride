@@ -43,7 +43,9 @@ final class TrackScene {
     let scene = SCNScene()
     let camera = SCNNode()
     let sun = SCNNode()
-    let count = 480
+    let fill = SCNNode()
+    private var lastLight: Double = -1
+    let count = 720
     var path = [V]()
     var sides = [V]()
     var distances: [Float] = [0]
@@ -59,21 +61,24 @@ final class TrackScene {
             distances.append(distances[i]+simd_distance(path[i], path[(i+1)%count]))
         }
         let root = scene.rootNode
-        scene.physicsWorld.timeStep = 1.0/120
+        scene.physicsWorld.timeStep = VehicleRig.step
         scene.physicsWorld.gravity = SCNVector3(0,-9.81,0)
         let sky = color(0x94c9ea)
         scene.background.contents = sky
         scene.fogColor = sky
         scene.fogStartDistance = 105
         scene.fogEndDistance = 245
-        let env = UIGraphicsImageRenderer(size: CGSize(width: 256,height: 128)).image { ctx in
-            for (y,c) in [(0,0x94c9ea),(47,0xffffff),(64,0x716e60)] {
-                color(c).setFill()
-                ctx.fill(CGRect(x: 0,y: CGFloat(y),width: 256,height: 128))
-            }
+        if let url = Bundle.main.url(forResource:"Ridge",withExtension:"hdr") {
+            scene.lightingEnvironment.contents = url
+            scene.background.contents = url
         }
-        scene.lightingEnvironment.contents = env
-        scene.lightingEnvironment.intensity = 0.72
+        scene.lightingEnvironment.intensity = 0.64
+        let ambient = SCNLight()
+        ambient.type = .ambient
+        ambient.color = color(0xc7dcff)
+        ambient.intensity = 155
+        fill.light = ambient
+        root.addChildNode(fill)
         let light = SCNLight()
         light.type = .directional
         light.intensity = 1350
@@ -86,8 +91,8 @@ final class TrackScene {
         sun.light = light
         root.addChildNode(sun)
         camera.camera = SCNCamera()
-        camera.camera?.zNear = 0.08
-        camera.camera?.zFar = 265
+        camera.camera?.zNear = 0.4
+        camera.camera?.zFar = 250
         camera.camera?.fieldOfView = 68
         root.addChildNode(camera)
         let white = finish(0xf6f5e6), red = finish(0xff4425)
@@ -112,9 +117,10 @@ final class TrackScene {
         asphalt.diffuse.wrapS = .repeat
         asphalt.diffuse.wrapT = .repeat
         asphalt.diffuse.mipFilter = .linear
-        strip(-6,6,0,0,asphalt,solid: true)
+        strip(-6,6,0,0,asphalt)
+        RoadMesh.add(to:scene,path:path,sides:sides,loop:true)
         for s: Float in [-1,1] {
-            strip(6*s,11*s,0,0,grass,solid: true)
+            strip(6*s,11*s,0,0,grass)
             strip(11*s,23*s,0,-1,grass)
             strip(5.68*s,5.85*s,0.025,0.025,white)
             strip(5.9*s,6.55*s,0.018,0.018,white)
@@ -142,7 +148,7 @@ final class TrackScene {
             tree.simdPosition = p+up*4
             decor.addChildNode(tree)
         }
-        for i in [8, 146, 316] {
+        for i in [12, 219, 474] {
             let stand = SCNNode()
             stand.simdPosition = path[i]+sides[i]*16
             stand.eulerAngles.y = yaw(i)
@@ -156,9 +162,45 @@ final class TrackScene {
         }
         for x: Float in [-7,7] { box(decor,V(0.4,6,0.4),V(x,3,0),white) }
         box(decor,V(14.5,0.9,0.5),V(0,6,0),red)
+        // High-contrast chevrons on the outside of bends and festival flags.
+        let acid = finish(0xd6ff3a), night = finish(0x132035)
+        for i in stride(from:0,to:count,by:12) {
+            let ahead = tangent((i+10)%count)
+            let bend = simd_dot(sides[i],ahead)
+            let sign: Float = bend > 0 ? -1 : 1
+            let marker = SCNNode()
+            marker.simdPosition = path[i]+sides[i]*sign*11.2
+            marker.eulerAngles.y = yaw(i)-sign*0.62
+            decor.addChildNode(marker)
+            box(marker,V(0.09,3.2,0.09),up*1.6,night)
+            if abs(bend)>0.18 {
+                box(marker,V(1.8,1.5,0.12),up*2.25,night)
+                for half: Float in [-1,1] {
+                    box(marker,V(0.9,0.24,0.04),up*(2.25+half*0.247)+V(0,0,-0.08),acid).eulerAngles.z = sign*half*0.63
+                }
+            } else {
+                box(marker,V(0.75,3.5,0.07),up*3.6,i%24 == 0 ? red : acid)
+            }
+        }
         root.addChildNode(decor.flattenedClone())
         if let extra = asset("track") { root.addChildNode(extra) }
     }
+    func updateSun(_ p: V,time: Double) {
+        // The shadow camera follows the car. Sky tint evolves on a slower clock.
+        let phase = Float(time)*0.015
+        let warmth = (1-cos(phase))/2
+        sun.simdPosition = p+V(-30*cos(phase),43-25*warmth,21+10*sin(phase))
+        sun.look(at:SCNVector3(p))
+        guard time-lastLight > 0.25 else { return }
+        lastLight = time
+        let k = CGFloat(warmth)
+        sun.light?.color = UIColor(red:1,green:1-0.35*k,blue:0.96-0.56*k,alpha:1)
+        sun.light?.intensity = 1360-450*k
+        scene.lightingEnvironment.intensity = 0.64-0.27*k
+        scene.background.intensity = 0.94-0.35*k
+        scene.fogColor = UIColor(red:0.59+0.33*k,green:0.78-0.16*k,blue:0.91-0.38*k,alpha:1)
+    }
+
     func tangent(_ i: Int) -> V {
         simd_normalize(path[(i+1)%count]-path[(i+count-1)%count])
     }
@@ -198,7 +240,12 @@ final class TrackScene {
         if solid {
             let shape = SCNPhysicsShape(geometry: g,options: [.type: SCNPhysicsShape.ShapeType.concavePolyhedron])
             node.physicsBody = SCNPhysicsBody(type: .static,shape: shape)
-            if a == b { node.name = "rail"; node.physicsBody?.categoryBitMask = 4 }
+            node.name = "rail"
+            node.physicsBody?.categoryBitMask = Layer.rail
+            node.physicsBody?.collisionBitMask = Layer.car
+            node.physicsBody?.contactTestBitMask = Layer.car
+            node.physicsBody?.restitution = 0
+            node.physicsBody?.friction = 0.12
         }
         scene.rootNode.addChildNode(node)
     }
