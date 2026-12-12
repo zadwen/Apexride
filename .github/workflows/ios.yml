@@ -1,0 +1,33 @@
+name: Apex unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Apex.xcodeproj/**'
+      - 'Info.plist'
+      - 'Assets/**'
+      - 'build.sh'
+      - '.github/workflows/ios.yml'
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash build.sh
+          cp Apex.ipa "$RUNNER_TEMP/Apex.ipa"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Apex-unsigned
+          path: ${{ runner.temp }}/Apex.ipa
+          if-no-files-found: error
+          retention-days: 7
