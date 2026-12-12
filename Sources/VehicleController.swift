@@ -7,6 +7,8 @@ final class VehicleController {
     let coach: SCNNode
     private let contactShade = SCNNode()
     private var plumes = [SCNParticleSystem]()
+    private var lights: [SCNMaterial] = []
+    private var brightness: CGFloat = 0.63
     private var previous = V.zero
     private var filtered = V.zero
     private var wasDirt = false
@@ -16,8 +18,13 @@ final class VehicleController {
     // moves the cosmetic shell. Wheel transforms always belong to SceneKit.
     private let rollInfluence: Float = 0.58
 
-    init(_ scene: SCNScene,spec: CarSpec) {
-        (rig,coach) = CarLoader.install(spec,in:scene)
+    init(_ scene: SCNScene,spec: CarSpec,detailed: Bool) {
+        (rig,coach) = CarLoader.install(spec,in:scene,detailed:detailed)
+        coach.enumerateChildNodes { node,_ in
+            for lamp in node.geometry?.materials ?? [] where lamp.name == "brakeLED" {
+                self.lights.append(lamp)
+            }
+        }
         // A soft contact shadow anchors tires even in the shadow-free Eco mode.
         let shade = SCNPlane(width:CGFloat(spec.width+0.56),height:CGFloat(spec.length+0.4))
         let material = SCNMaterial()
@@ -108,6 +115,11 @@ final class VehicleController {
         filtered += (limited-filtered)*blend(7,dt)
         coach.eulerAngles = SCNVector3(-filtered.z*0.002,0,filtered.x*0.005*rollInfluence)
         let state = rig.dynamics
+        let target = CGFloat(0.63+3.8*max(state.brake,state.drift))
+        if abs(target-brightness)>0.008 {
+            brightness = target
+            for lamp in lights { lamp.emission.intensity = target }
+        }
         slide = bound((abs(state.slip)-0.065)*4+state.drift*0.73)*bound(speed/7)
         for p in plumes {
             if grass != wasDirt {

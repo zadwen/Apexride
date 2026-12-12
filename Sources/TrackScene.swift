@@ -94,22 +94,8 @@ final class TrackScene {
         let white = finish(0xf6f5e6), red = finish(0xff4425)
         let grass = finish(0x839555)
         let asphalt = finish(0x34373a,0.92)
-        // Generate a small repeating aggregate map once. The mip chain limits shimmer.
-        let fmt = UIGraphicsImageRendererFormat()
-        fmt.scale = 1
-        fmt.opaque = true
-        let grain = UIGraphicsImageRenderer(size: CGSize(width: 128,height: 128),format: fmt).image { ctx in
-            var state: UInt32 = 2347
-            for y in 0..<128 {
-                for x in 0..<128 {
-                    state = state &* 1664525 &+ 1013904223
-                    let g = CGFloat(state >> 24)/2550 + 0.16
-                    ctx.cgContext.setFillColor(red: g,green: g+0.01,blue: g+0.025,alpha: 1)
-                    ctx.cgContext.fill(CGRect(x: CGFloat(x),y: CGFloat(y),width: 1,height: 1))
-                }
-            }
-        }
-        asphalt.diffuse.contents = grain
+        asphalt.diffuse.contents = Self.paving
+        asphalt.diffuse.maxAnisotropy = 4
         asphalt.diffuse.wrapS = .repeat
         asphalt.diffuse.wrapT = .repeat
         asphalt.diffuse.mipFilter = .linear
@@ -133,16 +119,19 @@ final class TrackScene {
                     (i+j)%2 == 0 ? white : finish(0x111111))
             }
         }
-        let forest = finish(0x245944), bark = finish(0x54382b)
-        for i in stride(from: 0,to: count,by: 5) {
-            let p = path[i]+sides[i]*(i%2 == 0 ? 15 : -16)
-            box(decor,V(0.45,4,0.45),p+up,bark)
-            let cone = SCNCone(topRadius: 0.12,bottomRadius: 2,height: CGFloat(5+i%4))
-            cone.radialSegmentCount = 8
-            cone.firstMaterial = forest
-            let tree = SCNNode(geometry: cone)
-            tree.simdPosition = p+up*4
-            decor.addChildNode(tree)
+        addForest()
+        // Distinct crash-bar profiles, reflector posts and distance boards.
+        let steel = finish(0xbbc8d1,0.38,metal:0.51)
+        let graphite = finish(0x28343c)
+        for side: Float in [-1,1] {
+            for y: Float in [0.24,0.62,0.96] {
+                strip(10.466*side,10.466*side,y,y+0.058,steel)
+            }
+            for i in stride(from:0,to:count,by:6) {
+                let base = path[i]+sides[i]*(10.54*side)
+                box(decor,V(0.16,1.29,0.16),base+up*0.58,graphite)
+                box(decor,V(0.18,0.118,0.18),base+up*1.215,i%18 == 0 ? red : white)
+            }
         }
         for i in [12, 219, 474] {
             let stand = SCNNode()
@@ -197,6 +186,91 @@ final class TrackScene {
         scene.fogColor = UIColor(red:0.59+0.33*k,green:0.78-0.16*k,blue:0.91-0.38*k,alpha:1)
     }
 
+    // Precompute the surface once. A full-width tile has two softer rubber
+    // bands and a coarse shoulder. Drive its UVs by metres along the circuit.
+    private static let paving: UIImage = {
+        let width = 512, height = 512
+        var rgba = [UInt8](repeating:255,count:width*height*4)
+        var seed: UInt32 = 7481
+        let bands: [Float] = (0..<width).map { x in
+            let u = Float(x)/Float(width)
+            let wheel = (abs(u-0.5)-0.077)*33
+            let edge = abs(u-0.5)*2
+            return 61+8*pow(edge,6)-9*exp(-wheel*wheel)
+        }
+        for y in 0..<height {
+            for x in 0..<width {
+                seed = seed &* 1664525 &+ 1013904223
+                let grain = Float(seed >> 24)*0.121-15
+                let tile = Float(y)*(2*Float.pi/Float(height))
+                let mark = sin(tile*4+Float(x)*0.064)+sin(tile+Float(x)*0.177)
+                let tone = UInt8(clamping:Int(bands[x]+grain+mark*1.6))
+                let i = 4*(x+y*width)
+                rgba[i] = tone
+                rgba[i+1] = tone+2
+                rgba[i+2] = tone+6
+            }
+        }
+        let provider = CGDataProvider(data:Data(rgba) as CFData)!
+        let image = CGImage(width:width,height:height,bitsPerComponent:8,bitsPerPixel:32,
+                            bytesPerRow:4*width,space:CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo:CGBitmapInfo(rawValue:CGImageAlphaInfo.noneSkipLast.rawValue),
+                            provider:provider,decode:nil,shouldInterpolate:true,intent:.defaultIntent)!
+        return UIImage(cgImage:image)
+    }()
+
+    // One packed triangle mesh for a grove, with irregular branch tips. Small
+    // sectors can be culled by SceneKit without drawing the entire forest.
+    private func addForest() {
+        let foliage = [finish(0x205649),finish(0x306346),finish(0x53713e)]
+        let trunk = finish(0x584335)
+        for start in stride(from:0,to:count,by:60) {
+            var vertices = [SCNVector3](), normals = [SCNVector3]()
+            var groups = [[Int32]](repeating:[],count:4)
+            func triangle(_ a: V,_ b: V,_ c: V,_ shade: Int) {
+                let i = Int32(vertices.count)
+                let n = SCNVector3(simd_normalize(simd_cross(b-a,c-a)))
+                vertices += [SCNVector3(a),SCNVector3(b),SCNVector3(c)]
+                normals += [n,n,n]
+                groups[shade] += [i,i+1,i+2]
+            }
+            for j in 0..<27 {
+                let seed = start*7+j*31
+                let i = (start+2*j+seed%3)%count
+                let sign: Float = j%2 == 0 ? 1 : -1
+                if sign > 0 && [12,219,474].contains(where:{ abs($0-i)<11 }) { continue }
+                let dist = Float(14+seed%9)
+                let anchor = path[i]+sides[i]*sign*dist-up*1.2
+                let h = Float(66+seed%49)*0.10
+                let levels = 5
+                for layer in -1..<levels {
+                    let wood = layer < 0
+                    let level = Float(layer)
+                    let height: Float = wood ? 0 : (0.22+level*0.123)*h
+                    let peak = anchor+up*(wood ? h*0.50 : height+h*0.298)
+                    let radius: Float = wood ? 0.34 : (0.245-level*0.035)*h
+                    let count = wood ? 5 : 15
+                    func vertex(_ k: Int) -> V {
+                        let step = k%count
+                        let theta = Float(step)*2*Float.pi/Float(count)+Float(seed+layer)
+                        let r = radius*(wood ? 1 : (step%2 == 0 ? 1 : 0.68))
+                        let offset: Float = wood ? 0 : 0.06*Float((step*11+seed)%7)
+                        return anchor+V(sin(theta)*r,height+offset,cos(theta)*r)
+                    }
+                    for k in 0..<count {
+                        triangle(vertex(k),vertex(k+1),peak,wood ? 3 : (layer+seed/7)%3)
+                    }
+                }
+            }
+            let elements = groups.map { SCNGeometryElement(indices:$0,primitiveType:.triangles) }
+            let g = SCNGeometry(sources:[SCNGeometrySource(vertices:vertices),SCNGeometrySource(normals:normals)],elements:elements)
+            g.materials = foliage+[trunk]
+            let trees = SCNNode(geometry:g)
+            trees.castsShadow = false
+            scene.rootNode.addChildNode(trees)
+        }
+    }
+
     func tangent(_ i: Int) -> V {
         simd_normalize(path[(i+1)%count]-path[(i+count-1)%count])
     }
@@ -220,10 +294,21 @@ final class TrackScene {
         var sources = [SCNGeometrySource(vertices: vertices),SCNGeometrySource(normals: normals)]
         if m.diffuse.contents is UIImage {
             var uv = [CGPoint]()
-            for i in 0..<count {
-                let t = CGFloat(i)/2
+            // Duplicate the seam vertices so the final quad does not wrap
+            // through the whole texture atlas and shimmer at the timing line.
+            let copyAtEnd = vertices.count
+            vertices.append(vertices[0])
+            vertices.append(vertices[1])
+            normals.append(normals[0])
+            normals.append(normals[1])
+            for k in (indices.count-6)..<indices.count where indices[k]<2 {
+                indices[k] += Int32(copyAtEnd)
+            }
+            sources = [SCNGeometrySource(vertices:vertices),SCNGeometrySource(normals:normals)]
+            for i in 0...count {
+                let t = CGFloat(distances[i]/length)*84
                 uv.append(CGPoint(x: 0,y: t))
-                uv.append(CGPoint(x: 3,y: t))
+                uv.append(CGPoint(x: 1,y: t))
             }
             sources.append(SCNGeometrySource(textureCoordinates: uv))
         }

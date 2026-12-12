@@ -17,6 +17,7 @@ struct Dashboard {
     var slip: Float = 0
     var impact = false
     var finished = false
+    var budget = RenderBudget()
 }
 
 // The renderer owns all live car state. Only value snapshots cross to SwiftUI.
@@ -35,9 +36,9 @@ final class DriveSession: NSObject, SCNSceneRendererDelegate, SCNPhysicsContactD
     private var activeFrame = false
     var onFrame: ((Dashboard)->Void)?
 
-    init(track: TrackScene,spec: CarSpec) {
+    init(track: TrackScene,spec: CarSpec,detailed: Bool) {
         self.track = track
-        car = VehicleController(track.scene,spec:spec)
+        car = VehicleController(track.scene,spec:spec,detailed:detailed)
         super.init()
         track.scene.physicsWorld.contactDelegate = self
         recover()
@@ -81,6 +82,7 @@ final class DriveSession: NSObject, SCNSceneRendererDelegate, SCNPhysicsContactD
         if let prior = previous, now <= prior { return }
         let elapsed = max(0,now-(previous ?? now))
         previous = now
+        dashboard.budget.observe(elapsed)
         activeFrame = true
         step = Float(min(elapsed,0.05))
         daylight += Double(step)
@@ -157,6 +159,9 @@ final class Race: NSObject, ObservableObject {
     @Published var phase = Phase.menu
     @Published var reduced = ProcessInfo.processInfo.isLowPowerModeEnabled
     @Published var muted = false
+    @Published var showFPS = UserDefaults.standard.bool(forKey:"ridge.fps") {
+        didSet { UserDefaults.standard.set(showFPS,forKey:"ridge.fps") }
+    }
     @Published var best = UserDefaults.standard.double(forKey:"ridge.best3")
     @Published private(set) var dash = Dashboard()
     @Published var selection = UserDefaults.standard.integer(forKey:"ridge.car")
@@ -233,7 +238,7 @@ final class Race: NSObject, ObservableObject {
     }
     func start() {
         UserDefaults.standard.set(selection,forKey:"ridge.car")
-        let next = DriveSession(track:TrackScene(),spec:spec)
+        let next = DriveSession(track:TrackScene(),spec:spec,detailed:!reduced)
         next.onFrame = { [weak self,weak next] frame in
             guard let self = self,self.session === next,self.phase == .countdown || self.phase == .racing else { return }
             self.dash = frame

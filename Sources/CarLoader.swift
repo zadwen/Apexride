@@ -4,20 +4,24 @@ import simd
 
 final class CarLoader {
     // Both garage renders and the live rig use the same geometry and paint.
-    static func install(_ car: CarSpec,in scene: SCNScene) -> (VehicleRig,SCNNode) {
+    static func install(_ car: CarSpec,in scene: SCNScene,detailed: Bool) -> (VehicleRig,SCNNode) {
         let rig = VehicleRig(scene,car)
-        let shell = coach(car)
+        let shell = coach(car,detailed:detailed)
         rig.chassis.addChildNode(shell)
-        for hub in rig.hubs { hub.addChildNode(wheel(car)) }
+        let tire = detailedWheel(car,detailed:detailed)
+        // A clone shares immutable geometry and materials. SceneKit still owns
+        // each wheel pose and has exactly one physics wheel per hub.
+        for hub in rig.hubs { hub.addChildNode(tire.clone()) }
         return (rig,shell)
     }
 
     static func displayModel(_ car: CarSpec) -> SCNNode {
         let root = SCNNode()
-        root.addChildNode(coach(car))
+        root.addChildNode(coach(car,detailed:true))
+        let wheelTemplate = detailedWheel(car,detailed:true)
         for z in [-car.wheelbase/2,car.wheelbase/2] {
             for x in [0.135-car.width/2,car.width/2-0.135] {
-                let tire = wheel(car)
+                let tire = wheelTemplate.clone()
                 tire.simdPosition = V(x,Dynamics.radius-VehicleRig.rideHeight,z)
                 root.addChildNode(tire)
             }
@@ -25,7 +29,46 @@ final class CarLoader {
         return root
     }
 
-    private static func coach(_ car: CarSpec) -> SCNNode {
+    private static func detailedWheel(_ car: CarSpec,detailed: Bool) -> SCNNode {
+        if detailed, let mesh = builtIn("Wheel",car:car) { return mesh }
+        return wheel(car)
+    }
+
+    // The bundled metre-scale USDZ files are authored in vehicle coordinates.
+    // No centering based on the mirrors or spoiler: the axle centres stay fixed.
+    static func builtIn(_ name: String,car: CarSpec) -> SCNNode? {
+        guard let scene = asset(name) else { return nil }
+        var parts = 0
+        scene.enumerateChildNodes { node,_ in
+            guard let geometry = node.geometry else { return }
+            parts += 1
+            let part = node.name ?? ""
+            let material: SCNMaterial
+            switch part {
+            case "paint": material = surface(car.paint,0.2,0.55)
+            case "glass": material = surface(0x152433,0.12,0.27)
+            case "rubber": material = surface(0x191b1e,0.79,0)
+            case "stop":
+                material = finish(0xce0d17,0.21,metal:0.17)
+                material.emission.contents = color(0xff1420)
+                material.emission.intensity = 0.63
+                material.name = "brakeLED"
+            case "led":
+                material = finish(0xe6faff,0.17,metal:0.19)
+                material.emission.contents = color(0xe6faff)
+                material.emission.intensity = 2.7
+            default:
+                material = geometry.firstMaterial ?? finish(0x323944)
+            }
+            material.isDoubleSided = true
+            material.lightingModel = .physicallyBased
+            geometry.firstMaterial = material
+        }
+        guard parts > 0 else { return nil }
+        scene.name = name
+        return scene
+    }
+    private static func coach(_ car: CarSpec,detailed: Bool) -> SCNNode {
         let holder = SCNNode()
         if let imported = asset(car.id) ?? (car.id == "velocita" ? asset("car") : nil) {
             let bounds = imported.boundingBox
@@ -38,6 +81,10 @@ final class CarLoader {
                 holder.addChildNode(imported)
                 return holder
             }
+        }
+        if detailed, let mesh = builtIn("Body_"+car.id,car:car) {
+            holder.addChildNode(mesh)
+            return holder
         }
         holder.addChildNode(bodywork(car).flattenedClone())
         return holder
@@ -149,7 +196,8 @@ final class CarLoader {
         let carbon = finish(0x10141c,0.36,metal:0.23)
         let lamp = finish(0xe71a0e), beam = finish(0xe7f8ff)
         lamp.emission.contents = color(0xff1808)
-        lamp.emission.intensity = 2.2
+        lamp.emission.intensity = 0.63
+        lamp.name = "brakeLED"
         beam.emission.contents = color(0xc4eeff)
         beam.emission.intensity = 2.4
         loft(node,[(-l,w*0.87,-0.23,0.21),(-l+0.18,w*0.96,-0.27,0.28),

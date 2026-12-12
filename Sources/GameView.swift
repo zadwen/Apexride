@@ -8,11 +8,12 @@ struct ApexApp: App {
 
 struct World: UIViewRepresentable, Equatable {
     static func == (lhs: World,rhs: World) -> Bool {
-        lhs.session === rhs.session && lhs.reduced == rhs.reduced && lhs.phase == rhs.phase
+        lhs.session === rhs.session && lhs.reduced == rhs.reduced && lhs.phase == rhs.phase && lhs.tier == rhs.tier
     }
     let session: DriveSession
     var track: TrackScene { session.track }
     let reduced: Bool
+    let tier: Int
     let phase: Phase
     var playing: Bool { phase == .countdown || phase == .racing }
     func makeUIView(context: Context) -> SCNView {
@@ -26,7 +27,8 @@ struct World: UIViewRepresentable, Equatable {
         return v
     }
     func updateUIView(_ v: SCNView,context: Context) {
-        let scale = min(UIScreen.main.scale,reduced ? 1.15 : 1.75)
+        let highScale: [CGFloat] = [1.75,1.48,1.25]
+        let scale = min(UIScreen.main.scale,reduced ? 1.15 : highScale[tier])
         if v.contentScaleFactor != scale { v.contentScaleFactor = scale }
         v.preferredFramesPerSecond = reduced ? 30 : 60
         v.antialiasingMode = reduced ? .none : .multisampling4X
@@ -50,7 +52,7 @@ struct GameView: View {
     var body: some View {
         ZStack {
             if let session = race.session {
-                World(session:session,reduced:race.reduced,phase:race.phase)
+                World(session:session,reduced:race.reduced,tier:race.reduced ? 0 : race.dash.budget.tier,phase:race.phase)
                     .equatable().id(ObjectIdentifier(session)).ignoresSafeArea()
             }
             switch race.phase {
@@ -94,6 +96,10 @@ struct GameView: View {
                             Button(race.reduced ? "ECO  30" : "HIGH  60") { race.reduced.toggle() }
                             Button(race.muted ? "SOUND OFF" : "SOUND ON") { race.muted.toggle(); race.configureAudio() }
                         }.buttonStyle(.bordered).font(.caption.bold())
+                    }
+                    if race.phase == .paused {
+                        Button(race.showFPS ? "HIDE FPS" : "SHOW FPS") { race.showFPS.toggle() }
+                            .font(.caption.bold()).foregroundStyle(lime)
                     }
                     Button(action: { if race.phase == .paused { race.resume() } else { race.start() } }) {
                         HStack {
@@ -163,6 +169,11 @@ struct HUDView: View {
                         Label(race.songName,systemImage:"waveform").font(.caption.bold()).padding(8)
                             .background(.black.opacity(0.62),in:Capsule())
                     }.disabled(race.muted)
+                    if race.showFPS {
+                        Text("\(race.dash.budget.fps) FPS")
+                            .font(.caption.bold()).monospacedDigit().padding(7)
+                            .background(.black.opacity(0.62),in:Capsule())
+                    }
                     Spacer()
                     HStack(spacing:7) {
                         Text("\(Int(race.dash.speed*3.6))")

@@ -17,3 +17,17 @@ precondition(clockText(65.125) == "01:05.125")
 var jump = Timing()
 precondition(!jump.visit(300,count: 480) && jump.progress == 0)
 print("Timing tests passed")
+
+var budget = RenderBudget()
+for _ in 0..<60 { budget.observe(1.0/60) }
+precondition(budget.fps == 60 && budget.tier == 0)
+for _ in 0..<30 { budget.observe(1.0/30) }
+precondition(budget.fps == 30 && budget.tier == 0)
+for _ in 0..<90 { budget.observe(1.0/30) }
+precondition(budget.tier == 2)
+budget.observe(12)
+for _ in 0..<300 { budget.observe(1.0/60) }
+precondition(budget.fps == 60 && budget.tier == 1)
+for _ in 0..<300 { budget.observe(1.0/60) }
+precondition(budget.tier == 0)
+print("Adaptive resolution tests passed")

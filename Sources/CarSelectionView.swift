@@ -38,6 +38,19 @@ private enum GaragePhotos {
         view.pointOfView = camera
         SCNTransaction.flush()
         let image = view.snapshot()
+        #if targetEnvironment(simulator)
+        if CommandLine.arguments.contains("--check-garage") {
+            let documents = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0]
+            if let body = root.childNode(withName:"Body_"+spec.id,recursively:true),
+               root.childNode(withName:"Wheel",recursively:true) != nil {
+                let ext = body.boundingBox
+                let span = V(ext.max)-V(ext.min)
+                if abs(span.z-spec.length)<0.28 && abs(span.x-spec.width)<0.33 {
+                    try? image.pngData()?.write(to:documents.appendingPathComponent(spec.id+".png"))
+                }
+            }
+        }
+        #endif
         cache.countLimit = 4
         cache.setObject(image,forKey:spec.id as NSString)
         return image
@@ -114,6 +127,13 @@ struct CarSelectionView: View {
                 }.padding(.horizontal,14).padding(.vertical,compact ? 5 : 16)
             }
         }
+        #if targetEnvironment(simulator)
+        .task {
+            if CommandLine.arguments.contains("--check-garage") {
+                for car in CarSpec.garage { _ = GaragePhotos.photo(car) }
+            }
+        }
+        #endif
         .task(id:race.selection) {
             await Task.yield()
             if !Task.isCancelled { photo = GaragePhotos.photo(race.spec) }

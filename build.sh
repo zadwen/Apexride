@@ -14,7 +14,7 @@ mkdir "$OUT/Payload"
 app="$OUT/Payload/Apex.app"
 cp -R "$OUT/apps/Apex.app" "$app"
 for model in Assets/*.scn Assets/*.usdz; do
-  if [ -f "$model" ]; then cp "$model" "$app/"; fi
+  if [ -f "$model" ] && [ ! -e "$app/${model##*/}" ]; then cp "$model" "$app/"; fi
 done
 plutil -lint "$app/Info.plist"
 # Check the actual compiled app, including icon metadata for both device families.
@@ -24,7 +24,7 @@ for icons in CFBundleIcons 'CFBundleIcons~ipad'; do
   test "$name" = AppIcon
   echo "$icons primary icon: $name"
 done
-for asset in Ridge.hdr Overcrest.m4a NightSector.m4a SaltLight.m4a; do
+for asset in Body_velocita.usdz Body_strada.usdz Body_solara.usdz Body_vanta.usdz Wheel.usdz Ridge.hdr Overcrest.m4a NightSector.m4a SaltLight.m4a; do
   test -s "$app/$asset"
 done
 test -x "$app/Apex"
