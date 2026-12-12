@@ -5,6 +5,7 @@ import simd
 final class VehicleController {
     let rig: VehicleRig
     let coach: SCNNode
+    private let contactShade = SCNNode()
     private var plumes = [SCNParticleSystem]()
     private var previous = V.zero
     private var filtered = V.zero
@@ -17,6 +18,24 @@ final class VehicleController {
 
     init(_ scene: SCNScene,spec: CarSpec) {
         (rig,coach) = CarLoader.install(spec,in:scene)
+        // A soft contact shadow anchors tires even in the shadow-free Eco mode.
+        let shade = SCNPlane(width:CGFloat(spec.width+0.56),height:CGFloat(spec.length+0.4))
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.writesToDepthBuffer = false
+        material.diffuse.contents = UIGraphicsImageRenderer(size:CGSize(width:96,height:144)).image { ctx in
+            for i in 0..<16 {
+                UIColor.black.withAlphaComponent(0.064).setFill()
+                let rect = CGRect(x:0,y:0,width:96,height:144).insetBy(dx:CGFloat(i),dy:CGFloat(i))
+                ctx.cgContext.addPath(UIBezierPath(roundedRect:rect,cornerRadius:22).cgPath)
+                ctx.cgContext.fillPath()
+            }
+        }
+        shade.firstMaterial = material
+        contactShade.geometry = shade
+        contactShade.castsShadow = false
+        contactShade.renderingOrder = 2
+        scene.rootNode.addChildNode(contactShade)
         for x in [0.135-spec.width/2,spec.width/2-0.135] {
             let n = SCNNode()
             n.simdPosition = V(x,-0.49,-spec.wheelbase/2-0.3)
@@ -70,7 +89,16 @@ final class VehicleController {
         rig.body.applyForce(SCNVector3(-outward*(rig.spec.kg*lost)),asImpulse:true)
         return lost > 1.6
     }
-    func afterPhysics(dt: Float,grass: Bool) {
+    func afterPhysics(dt: Float,grass: Bool,road: V,tangent: V,side: V) {
+        let normal = simd_normalize(simd_cross(tangent,side))
+        let p = rig.chassis.presentation.simdWorldPosition
+        let height = simd_dot(p-road,normal)
+        contactShade.simdPosition = p-normal*(height-0.038)
+        let heading = rig.chassis.presentation.simdOrientation.act(V(0,0,1))
+        let cross = simd_normalize(simd_cross(normal,heading))
+        let forward = simd_cross(cross,normal)
+        contactShade.simdOrientation = simd_quatf(simd_float3x3(columns:(cross,-forward,normal)))
+        contactShade.opacity = CGFloat(bound(1.68-height*1.13))
         let v = V(rig.body.velocity)
         speed = simd_length(v)
         let local = rig.chassis.presentation.simdOrientation.inverse

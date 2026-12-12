@@ -92,12 +92,11 @@ final class CarLoader {
         cylinder(0.236,0.242,dark)
         cylinder(0.175,0.244,finish(0x42464a,0.42,metal:0.77))
         for i in 0..<(car.fancy ? 7 : 5) {
-            let pivot = SCNNode()
-            pivot.eulerAngles.x = Float(i)*2*Float.pi/(car.fancy ? 7 : 5)
-            wheel.addChildNode(pivot)
-            box(pivot,V(0.25,0.21,0.029),V(0,0.134,0.02),rim).eulerAngles.x = 0.19
+            let angle = Float(i)*2*Float.pi/(car.fancy ? 7 : 5)
+            let center = V(0,0.134*cos(angle),0.134*sin(angle))
+            box(wheel,V(0.258,0.21,0.039),center,rim).eulerAngles.x = angle+0.15
         }
-        cylinder(0.052,0.258,finish(car.paint,0.22,metal:0.55))
+        cylinder(0.052,0.264,finish(car.paint,0.22,metal:0.55))
         return wheel.flattenedClone()
     }
 
@@ -166,6 +165,10 @@ final class CarLoader {
         box(node,V(w*1.71,0.22,0.11),V(0,0.021,-l),carbon,bevel:0.05)
         box(node,V(w*1.5,0.11,0.15),V(0,-0.235,-l),carbon)
         box(node,V(w*1.7,0.055,0.32),V(0,-0.265,l-0.11),carbon,bevel:0.025)
+        box(node,V(w*0.86,0.158,0.065),V(0,-0.138,l-0.002),carbon,bevel:0.03)
+        for fin in -2...2 {
+            box(node,V(0.028,0.106,0.26),V(Float(fin)*0.16,-0.27,-l+0.012),carbon)
+        }
         if c.wing {
             box(node,V(w*1.9,0.055,0.28),V(0,0.5,-l+0.16),carbon,bevel:0.025)
         }
@@ -181,6 +184,10 @@ final class CarLoader {
             }
             box(node,V(0.15,0.095,c.wheelbase-0.85),V(x*0.875,-0.269,0),carbon,bevel:0.035)
             box(node,V(0.245,0.092,0.175),V(x,0.329,cab+0.5),paint,bevel:0.045)
+            box(node,V(0.255,0.107,0.065),V(x*0.626,-0.135,l-0.004),carbon,bevel:0.027)
+            box(node,V(0.205,0.032,0.30),V(x*0.414,0.206,axle),carbon,bevel:0.016).eulerAngles.x = 0.105
+            box(node,V(0.036,0.344,0.077),V(x*0.722,0.42,cab-0.23),carbon).eulerAngles.z = sign*0.20
+            box(node,V(0.17,0.031,0.05),V(x*0.88,0.104,-0.37),carbon,bevel:0.014)
             let lens: Float = c.fancy ? 0.76 : 0.49
             box(node,V(lens,0.045,0.042),V(sign*(0.8-lens/2),0.056,-l-0.055),lamp,bevel:0.018)
             box(node,V(0.365,0.046,0.145),V(x*0.66,0.042,l-0.041),beam,bevel:0.019).eulerAngles.y = sign*0.24

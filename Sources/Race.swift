@@ -42,11 +42,6 @@ final class DriveSession: NSObject, SCNSceneRendererDelegate, SCNPhysicsContactD
         track.scene.physicsWorld.contactDelegate = self
         recover()
     }
-    func unregister() {
-        track.scene.physicsWorld.contactDelegate = nil
-        track.scene.physicsWorld.removeBehavior(car.rig.vehicle)
-        car.rig.chassis.removeFromParentNode()
-    }
     func hold(_ key: Key,_ value: Bool) {
         mutex.lock(); defer { mutex.unlock() }
         if value && running { keys.insert(key) } else { keys.remove(key) }
@@ -137,7 +132,7 @@ final class DriveSession: NSObject, SCNSceneRendererDelegate, SCNPhysicsContactD
             dashboard.finished = dashboard.timing.visit(index,count:count)
             dashboard.fraction = dashboard.finished ? 1 : track.distances[max(0,dashboard.timing.progress)]/track.length
         }
-        car.afterPhysics(dt:step,grass:dashboard.offRoad)
+        car.afterPhysics(dt:step,grass:dashboard.offRoad,road:track.path[index],tangent:track.tangent(index),side:track.sides[index])
         chase.follow(track.camera,position:p,forward:f,speed:car.speed,dt:step)
         track.updateSun(p,time:daylight)
         if railContact && now-lastHit > 0.35 && car.speed > 2 {
@@ -248,6 +243,7 @@ final class Race: NSObject, ObservableObject {
                 let url = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("drive-ok")
                 try? "Driving at \(frame.speed) m/s, progress \(frame.timing.progress)".write(to:url,atomically:true,encoding:.utf8)
                 self.session?.hold(.gas,false)
+                self.session?.hold(.brake,true)
             }
             #endif
             self.sound.mix(frame.rpm,frame.slip,impact:frame.impact)

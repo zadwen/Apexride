@@ -31,8 +31,8 @@ private enum GaragePhotos {
         let camera = SCNNode()
         camera.camera = SCNCamera()
         camera.camera?.fieldOfView = 26
-        camera.simdPosition = V(-4.85,1.42,4.48)
-        camera.look(at:SCNVector3(0,-0.04,0))
+        camera.simdPosition = V(-5.1,1.41,4.72)
+        camera.look(at:SCNVector3(0,-0.04,0.3))
         root.addChildNode(camera)
         view.scene = scene
         view.pointOfView = camera

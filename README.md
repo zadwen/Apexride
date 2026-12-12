@@ -41,7 +41,7 @@ On macOS with Xcode installed, run `bash build.sh` at the repository root. The s
 
 [VehicleRig.swift](Sources/VehicleRig.swift) sets up physics. [Dynamics.swift](Sources/Dynamics.swift) maps RPM to rear axle force with six ratios, shift hysteresis and a torque peak at 4,650 rpm. A slip-angle curve estimates tire loading to modulate grip without applying a duplicate lateral impulse. [VehicleController.swift](Sources/VehicleController.swift) handles visual weight transfer, rail prediction and the independent camera. [Race.swift](Sources/Race.swift) owns the renderer callbacks.
 
-The regression test in [Tests/Rig](Tests/Rig/main.swift) runs a macOS SceneKit simulation with four cars at 30 and 60 Hz on two road profiles. It checks forward speed, lateral movement, ground-relative height, frame-to-frame heave and roll. These scripted runs do not measure iPhone frame rates or guarantee stability in every collision.
+The regression test in [Tests/Rig](Tests/Rig/main.swift) runs a macOS SceneKit simulation with four cars at 30 and 60 Hz on two road profiles. It checks forward speed, lateral movement, ground-relative height, frame-to-frame heave and roll. The same test then drives all four profiles around the actual circuit at both rates and checks all 720 segments. These scripted runs do not measure iPhone frame rates or guarantee stability in every collision.
 
 ## Graphics
 

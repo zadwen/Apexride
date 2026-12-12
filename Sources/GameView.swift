@@ -164,7 +164,15 @@ struct HUDView: View {
                             .background(.black.opacity(0.62),in:Capsule())
                     }.disabled(race.muted)
                     Spacer()
-                    Text(race.spec.name).font(.caption.bold()).italic().shadow(radius:2)
+                    HStack(spacing:7) {
+                        Text("\(Int(race.dash.speed*3.6))")
+                            .font(.system(size:31,weight:.black)).italic().frame(minWidth:59,alignment:.trailing)
+                        VStack(spacing:2) {
+                            Text("KM/H   G\(race.dash.gear)").font(.caption.bold()).foregroundStyle(lime)
+                            ProgressView(value:min(1,Double(race.dash.rpm)/7900))
+                                .tint(race.dash.rpm>6900 ? .red : lime).frame(width:65)
+                        }
+                    }.padding(.horizontal,13).padding(.vertical,4).background(.black.opacity(0.72),in:Capsule())
                 }
                 if race.dash.wrongWay || race.dash.offRoad {
                     Text(race.dash.wrongWay ? "WRONG WAY" : "LOW GRIP").padding(6).background(.black.opacity(0.75))
@@ -173,12 +181,6 @@ struct HUDView: View {
                 HStack(alignment: .bottom,spacing: 9) {
                     Hold(race: race,key: .left,symbol: "chevron.left",label: "LEFT")
                     Hold(race: race,key: .right,symbol: "chevron.right",label: "RIGHT")
-                    Spacer()
-                    VStack(spacing: 0) {
-                        ProgressView(value:min(1,Double(race.dash.rpm)/7900)).tint(race.dash.rpm>6900 ? .red : lime).frame(width:66)
-                        Text("\(Int(race.dash.speed*3.6))").font(.system(size: 38,weight: .black)).italic()
-                        Text("KM/H   G\(race.dash.gear)").font(.caption.bold()).foregroundStyle(lime)
-                    }.shadow(radius: 3).padding(8).background(.black.opacity(0.58),in: RoundedRectangle(cornerRadius: 14))
                     Spacer()
                     Hold(race: race,key: .drift,symbol: "parkingsign.circle",label: "DRIFT")
                     Hold(race: race,key: .brake,symbol: "minus",label: "BRAKE")

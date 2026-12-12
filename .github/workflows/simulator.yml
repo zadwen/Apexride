@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
-      - name: Build and run the iPhone UI
+      - name: Build and check the garage and live race HUD
         shell: bash
         run: |
           set -euo pipefail
