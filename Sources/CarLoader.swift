@@ -50,11 +50,16 @@ final class CarLoader {
             let fmt = UIGraphicsImageRendererFormat()
             fmt.scale = 1
             fmt.opaque = true
-            return UIGraphicsImageRenderer(size:CGSize(width:24,height:24),format:fmt).image { ctx in
+            let renderer = UIGraphicsImageRenderer(size:CGSize(width:24,height:24),format:fmt)
+            return renderer.image { (ctx: UIGraphicsImageRendererContext) -> Void in
                 for y in 0..<24 {
                     for x in 0..<24 {
-                        let offset = CGFloat((x*23+y*71+x*y*37)%41)/40-0.5
-                        let v = min(1,max(0,level+offset*amount))
+                        let a: Int = x*23
+                        let b: Int = y*71
+                        let c: Int = x*y*37
+                        let seed: Int = (a+b+c)%41
+                        let offset: CGFloat = CGFloat(seed)/40-0.5
+                        let v: CGFloat = min(1,max(0,level+offset*amount))
                         ctx.cgContext.setFillColor(gray:v,alpha:1)
                         ctx.cgContext.fill(CGRect(x:CGFloat(x),y:CGFloat(y),width:1,height:1))
                     }

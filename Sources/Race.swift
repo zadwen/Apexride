@@ -174,7 +174,20 @@ final class Race: NSObject, ObservableObject {
     var spec: CarSpec { CarSpec.garage[selection] }
     var songName: String { song < 0 ? "Radio off" : Radio.tracks[song].1 }
 
+    #if targetEnvironment(simulator)
+    private var automated = false
+    #endif
     func attach() {
+        active = true
+        #if targetEnvironment(simulator)
+        if CommandLine.arguments.contains("--drive-test") && !automated {
+            automated = true
+            DispatchQueue.main.asyncAfter(deadline:.now()+1) { [weak self] in
+                self?.start()
+                self?.session?.hold(.gas,true)
+            }
+        }
+        #endif
         radio.onTrack = { [weak self] id in self?.song = id }
         configureAudio()
         for pad in GCController.controllers() { bind(pad) }
@@ -229,6 +242,14 @@ final class Race: NSObject, ObservableObject {
         next.onFrame = { [weak self,weak next] frame in
             guard let self = self,self.session === next,self.phase == .countdown || self.phase == .racing else { return }
             self.dash = frame
+            #if targetEnvironment(simulator)
+            if self.automated && frame.speed > 12 && frame.timing.progress > 2 {
+                self.automated = false
+                let url = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("drive-ok")
+                try? "Driving at \(frame.speed) m/s, progress \(frame.timing.progress)".write(to:url,atomically:true,encoding:.utf8)
+                self.session?.hold(.gas,false)
+            }
+            #endif
             self.sound.mix(frame.rpm,frame.slip,impact:frame.impact)
             if frame.finished {
                 self.phase = .finished
