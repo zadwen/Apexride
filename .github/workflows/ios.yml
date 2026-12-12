@@ -2,7 +2,7 @@ name: Apex unsigned IPA
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, ios-port]
     paths:
       - 'Sources/**'
       - 'Tests/**'

@@ -1,22 +1,26 @@
-name: Check SceneKit suspension
+name: Game core test
 on:
   push:
-    branches: [main]
     paths:
-      - 'Sources/VehicleRig.swift'
+      - 'Sources/Timing.swift'
       - 'Sources/Dynamics.swift'
-      - 'Tests/Rig/**'
+      - 'Sources/Track.swift'
+      - 'Sources/Vehicle.swift'
+      - 'Sources/AI.swift'
+      - 'Sources/RaceCore.swift'
+      - 'Tests/**'
       - '.github/workflows/suspension.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  rig:
+  core:
     runs-on: macos-15
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - name: Drive each chassis at two frame rates
+      - name: Lap every car and run two 8-car races (headless)
         run: |
-          xcrun --sdk macosx swiftc Sources/Dynamics.swift Sources/VehicleRig.swift Tests/Rig/main.swift -o "$RUNNER_TEMP/rig"
-          "$RUNNER_TEMP/rig"
+          xcrun --sdk macosx swiftc -O Sources/Timing.swift Sources/Dynamics.swift Sources/Track.swift \
+            Sources/Vehicle.swift Sources/AI.swift Sources/RaceCore.swift Tests/main.swift -o "$RUNNER_TEMP/core"
+          "$RUNNER_TEMP/core"

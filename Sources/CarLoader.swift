@@ -1,19 +1,132 @@
-import SceneKit
+﻿import SceneKit
 import UIKit
 import simd
 
-final class CarLoader {
-    // Both garage renders and the live rig use the same geometry and paint.
-    static func install(_ car: CarSpec,in scene: SCNScene,detailed: Bool) -> (VehicleRig,SCNNode) {
-        let rig = VehicleRig(scene,car)
-        let shell = coach(car,detailed:detailed)
-        rig.chassis.addChildNode(shell)
-        let tire = detailedWheel(car,detailed:detailed)
-        // A clone shares immutable geometry and materials. SceneKit still owns
-        // each wheel pose and has exactly one physics wheel per hub.
-        for hub in rig.hubs { hub.addChildNode(tire.clone()) }
-        return (rig,shell)
+// The visible car: chassis -> shell (pitch, roll, heave) -> body, four hubs
+// (steer) -> wheels (spin), a contact shadow and nitrous flames. Physics lives
+// in Vehicle; this only applies interpolated poses.
+final class CarView {
+    let chassis = SCNNode()
+    let shell = SCNNode()
+    let shade = SCNNode()
+    let flames = SCNNode()
+    private var hubs = [SCNNode]()
+    private var wheels = [SCNNode]()
+    private var brakeLamps = [SCNMaterial]()
+    private var headLamps = [SCNMaterial]()
+    private var brightness: CGFloat = 0.63
+    private var beams: CGFloat = 2.7
+
+    init(_ car: CarSpec,in scene: SCNScene,detailed: Bool,shadows: Bool) {
+        chassis.addChildNode(shell)
+        let body = CarLoader.coach(car,detailed:detailed)
+        shell.addChildNode(body)
+        body.enumerateHierarchy { node,_ in
+            node.castsShadow = shadows
+            for m in node.geometry?.materials ?? [] {
+                if m.name == "brakeLED" { self.brakeLamps.append(m) }
+                if m.name == "headLED" { self.headLamps.append(m) }
+            }
+        }
+        let tire = CarLoader.detailedWheel(car,detailed:detailed)
+        let tw = car.width/2-0.135, half = car.wheelbase/2
+        // FL, FR, RL, RR (left = +X when facing +Z), same order as Vehicle.wheels.
+        for (z,x) in [(half,tw),(half,-tw),(-half,tw),(-half,-tw)] {
+            let hub = SCNNode()
+            hub.simdPosition = V(x,Dynamics.radius-Dynamics.rideHeight,z)
+            let spin = tire.clone()
+            if x < 0 { spin.simdScale = V(-1,1,1) }
+            spin.enumerateHierarchy { n,_ in n.castsShadow = shadows }
+            hub.addChildNode(spin)
+            chassis.addChildNode(hub)
+            hubs.append(hub); wheels.append(spin)
+        }
+        scene.rootNode.addChildNode(chassis)
+
+        let plane = SCNPlane(width:CGFloat(car.width+0.56),height:CGFloat(car.length+0.4))
+        let m = SCNMaterial()
+        m.lightingModel = .constant
+        m.writesToDepthBuffer = false
+        m.diffuse.contents = CarLoader.blob
+        plane.firstMaterial = m
+        shade.geometry = plane
+        shade.castsShadow = false
+        shade.renderingOrder = 2
+        scene.rootNode.addChildNode(shade)
+
+        // Nitrous flames from the exhausts (same positions as the bodyshop pipes).
+        let outer = SCNMaterial(), core = SCNMaterial()
+        for (mat,hex,alpha) in [(outer,0xff8a2a,CGFloat(0.85)),(core,0x6fa8ff,CGFloat(0.9))] {
+            mat.lightingModel = .constant
+            mat.diffuse.contents = color(hex).withAlphaComponent(alpha)
+            mat.blendMode = .add
+            mat.writesToDepthBuffer = false
+            mat.isDoubleSided = true
+        }
+        for x: Float in car.fancy ? [-0.14,0.14] : [-0.55,0.55] {
+            let f = SCNNode()
+            f.simdPosition = V(x,-0.2,-car.length/2-0.04)
+            for (r,len,mat) in [(CGFloat(0.06),CGFloat(0.5),outer),(0.03,0.22,core)] {
+                let cone = SCNCone(topRadius:0,bottomRadius:r,height:len)
+                cone.radialSegmentCount = 10
+                cone.firstMaterial = mat
+                let n = SCNNode(geometry:cone)
+                n.eulerAngles.x = -.pi/2              // tip points backwards (-z)
+                n.simdPosition = V(0,0,-Float(len)/2)
+                n.castsShadow = false
+                f.addChildNode(n)
+            }
+            flames.addChildNode(f)
+        }
+        flames.isHidden = true
+        shell.addChildNode(flames)
     }
+
+    func apply(_ pose: Pose) {
+        chassis.simdPosition = V(pose.x,pose.y+Dynamics.rideHeight,pose.z)
+        chassis.simdOrientation = simd_quatf(angle:pose.yaw,axis:up)*simd_quatf(angle:pose.pitch,axis:V(1,0,0))
+        shell.simdOrientation = simd_quatf(angle:pose.bodyPitch,axis:V(1,0,0))*simd_quatf(angle:pose.bodyRoll,axis:V(0,0,1))
+        shell.simdPosition = V(0,pose.heave,0)
+        for i in 0..<4 {
+            hubs[i].simdOrientation = simd_quatf(angle:i < 2 ? pose.steer : 0,axis:up)
+            wheels[i].simdOrientation = simd_quatf(angle:pose.spin[i],axis:V(1,0,0))
+        }
+        shade.simdPosition = V(pose.x,pose.y+0.038,pose.z)
+        shade.simdOrientation = simd_quatf(angle:pose.yaw,axis:up)*simd_quatf(angle:-.pi/2,axis:V(1,0,0))
+    }
+    func setBrake(_ level: Float) {
+        let target = CGFloat(0.63+3.8*level)
+        guard abs(target-brightness) > 0.01 else { return }
+        brightness = target
+        for l in brakeLamps { l.emission.intensity = target }
+    }
+    func setLights(_ dark: Float) {
+        let target = CGFloat(2.7+5*dark)
+        guard abs(target-beams) > 0.05 else { return }
+        beams = target
+        for l in headLamps { l.emission.intensity = target }
+    }
+    func setFlames(_ on: Bool,pop: Bool) {
+        let show = on || pop
+        flames.isHidden = !show
+        guard show else { return }
+        for f in flames.childNodes { f.simdScale = V(1,1,(on ? 1 : 0.45)*Float.random(in:0.7...1.3)) }
+    }
+    func remove() { chassis.removeFromParentNode(); shade.removeFromParentNode() }
+}
+
+final class CarLoader {
+    static let blob: UIImage = {
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = 1
+        return UIGraphicsImageRenderer(size:CGSize(width:96,height:144),format:fmt).image { ctx in
+            for i in 0..<16 {
+                UIColor.black.withAlphaComponent(0.064).setFill()
+                let rect = CGRect(x:0,y:0,width:96,height:144).insetBy(dx:CGFloat(i),dy:CGFloat(i))
+                ctx.cgContext.addPath(UIBezierPath(roundedRect:rect,cornerRadius:22).cgPath)
+                ctx.cgContext.fillPath()
+            }
+        }
+    }()
 
     static func displayModel(_ car: CarSpec) -> SCNNode {
         let root = SCNNode()
@@ -22,14 +135,15 @@ final class CarLoader {
         for z in [-car.wheelbase/2,car.wheelbase/2] {
             for x in [0.135-car.width/2,car.width/2-0.135] {
                 let tire = wheelTemplate.clone()
-                tire.simdPosition = V(x,Dynamics.radius-VehicleRig.rideHeight,z)
+                tire.simdPosition = V(x,Dynamics.radius-Dynamics.rideHeight,z)
+                if x < 0 { tire.simdScale = V(-1,1,1) }
                 root.addChildNode(tire)
             }
         }
         return root
     }
 
-    private static func detailedWheel(_ car: CarSpec,detailed: Bool) -> SCNNode {
+    static func detailedWheel(_ car: CarSpec,detailed: Bool) -> SCNNode {
         if detailed, let mesh = builtIn("Wheel",car:car) { return mesh }
         return wheel(car)
     }
@@ -57,6 +171,7 @@ final class CarLoader {
                 material = finish(0xe6faff,0.17,metal:0.19)
                 material.emission.contents = color(0xe6faff)
                 material.emission.intensity = 2.7
+                material.name = "headLED"
             default:
                 material = geometry.firstMaterial ?? finish(0x323944)
             }
@@ -68,20 +183,8 @@ final class CarLoader {
         scene.name = name
         return scene
     }
-    private static func coach(_ car: CarSpec,detailed: Bool) -> SCNNode {
+    static func coach(_ car: CarSpec,detailed: Bool) -> SCNNode {
         let holder = SCNNode()
-        if let imported = asset(car.id) ?? (car.id == "velocita" ? asset("car") : nil) {
-            let bounds = imported.boundingBox
-            let lo = V(bounds.min), hi = V(bounds.max)
-            let span = hi-lo
-            if span.z > 0.001 && span.x > 0.001 {
-                let scale = min(car.length/span.z,car.width/span.x)
-                imported.simdScale = V(repeating:scale)
-                imported.simdPosition = V(-(lo.x+hi.x)*0.5,-lo.y,-(lo.z+hi.z)*0.5)*scale - up*0.32
-                holder.addChildNode(imported)
-                return holder
-            }
-        }
         if detailed, let mesh = builtIn("Body_"+car.id,car:car) {
             holder.addChildNode(mesh)
             return holder

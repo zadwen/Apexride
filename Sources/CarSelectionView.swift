@@ -105,10 +105,19 @@ struct CarSelectionView: View {
                             }
                         }.frame(maxWidth:.infinity,maxHeight:.infinity)
                     }
+                    HStack(spacing:6) {
+                        chip("RACE",race.raceMode) { race.raceMode = true }
+                        chip("TRIAL",!race.raceMode) { race.raceMode = false }
+                        Divider().frame(height:18)
+                        ForEach(Assist.all,id:\.id) { a in chip(a.label,race.assist == a) { race.assist = a } }
+                        Divider().frame(height:18)
+                        ForEach(WeatherState.Mode.allCases,id:\.self) { w in chip(w.label,race.weather == w) { race.weather = w } }
+                        Spacer()
+                    }
                     HStack(spacing:10) {
                         VStack(alignment:.leading,spacing:3) {
-                            Text("RIDGE CIRCUIT    /    3 LAPS").font(.caption.bold())
-                            Text(race.best > 0 ? "BEST    "+clockText(race.best) : "TIME TRIAL    •    1.007 KM").font(.caption2).foregroundStyle(.secondary)
+                            Text("RIDGE CIRCUIT    /    3 LAPS    /    \(String(format:"%.2f",Double(race.trackLength)/1000)) KM").font(.caption.bold())
+                            Text(race.best > 0 ? "BEST    "+clockText(race.best) : (race.raceMode ? "\(RaceCore.field) CARS    •    STANDING START" : "TIME TRIAL    •    SOLO")).font(.caption2).foregroundStyle(.secondary)
                         }
                         Spacer()
                         ForEach(CarSpec.garage.indices,id:\.self) { i in
@@ -120,7 +129,7 @@ struct CarSelectionView: View {
                         }
                         Spacer()
                         Button { race.start() } label: {
-                            Label("START TRIAL",systemImage:"flag.checkered").font(.headline.bold()).italic().foregroundStyle(.black)
+                            Label(race.raceMode ? "START RACE" : "START TRIAL",systemImage:"flag.checkered").font(.headline.bold()).italic().foregroundStyle(.black)
                                 .padding(.horizontal,19).frame(height:46).background(lime,in:RoundedRectangle(cornerRadius:10))
                         }
                     }
@@ -144,6 +153,12 @@ struct CarSelectionView: View {
             Image(systemName:d>0 ? "chevron.right" : "chevron.left").font(.headline)
                 .frame(width:42,height:44).background(.black.opacity(0.42),in:Circle())
         }.accessibilityLabel(d>0 ? "Next car" : "Previous car")
+    }
+    private func chip(_ name: String,_ on: Bool,_ action: @escaping () -> Void) -> some View {
+        Button(name,action:action)
+            .font(.system(size:10,weight:.heavy)).padding(.vertical,5).padding(.horizontal,9)
+            .foregroundStyle(on ? Color.black : Color.white)
+            .background(on ? lime : .white.opacity(0.1),in:Capsule())
     }
     private func tab(_ name: String,_ fancy: Bool) -> some View {
         Button(name) { if race.spec.fancy != fancy { race.selection = fancy ? 2 : 0 } }

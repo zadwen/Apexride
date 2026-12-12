@@ -4,7 +4,8 @@ cd "$(dirname "$0")"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 xcodebuild -version
-xcrun --sdk macosx swiftc Sources/Timing.swift Tests/main.swift -o "$OUT/test"
+xcrun --sdk macosx swiftc -O Sources/Timing.swift Sources/Dynamics.swift Sources/Track.swift \
+  Sources/Vehicle.swift Sources/AI.swift Sources/RaceCore.swift Tests/main.swift -o "$OUT/test"
 "$OUT/test"
 xcodebuild -project Apex.xcodeproj -target Apex -configuration Release \
   -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO \
