@@ -532,7 +532,7 @@ final class TrackScene {
                 let p = model.path[i], sd = model.sides[i]
                 let holder = SCNNode()
                 holder.simdPosition = p+sd*11.6*(-side)
-                holder.eulerAngles.y = model.yaw(i)+.pi
+                holder.eulerAngles.y = model.yaw(i) + Float.pi
                 box(holder,V(0.1,1.7,0.1),V(0,0.85,0),dark)
                 let m = finish(0xffffff,0.6)
                 m.diffuse.contents = Self.board(label,-1)
