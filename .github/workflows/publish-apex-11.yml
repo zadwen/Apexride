@@ -1,0 +1,52 @@
+name: Publish verified Apex Ridge 1.1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-apex-11.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.repository == 'zadwen/Apexride'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: zadwen/Apexride
+    steps:
+      - name: Check release, publish the existing IPA and verify the download
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v1.1.0
+          commit=846caf4102a0021305f2544e21e79c6933450d56
+          hash=e5dea111d3122a029c928d982cb6a8d3799430bc9d892612255c3082dcfb831b
+          gh release list --limit 10
+          gh run download 48968998211 -n Apex-unsigned
+          echo "$hash  Apex.ipa" | sha256sum -c -
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            cat > notes.md <<EOF
+          Four original cars, three offline radio tracks and a new app icon for iPhone and iPad.
+
+          - Separated road support from guardrail collisions to address high-speed chassis shake.
+          - Updated grip, steering, suspension, gear ratios, weight transfer and engine sound.
+          - Added garage previews, HDR lighting, time of day, bloom and motion blur. Choose Eco to reduce GPU load.
+          - [SceneKit chassis checks](https://github.com/zadwen/Apexride/actions/runs/48968790102) cover all four models on flat and undulating roads plus full circuit laps at 30 and 60 Hz.
+          - [iPhone simulator check](https://github.com/zadwen/Apexride/actions/runs/48968998203) verified launch and driving.
+
+          **Download Apex.ipa** for iPhone or iPad running iOS 17 or later. This build is unsigned and requires signing before installation.
+
+          Xcode 16.4 compiled the arm64 build and the timing tests passed. Physical device testing is pending.
+
+          [Build and tests](https://github.com/zadwen/Apexride/actions/runs/48968998211)
+
+          SHA-256 of Apex.ipa
+
+              $hash
+          EOF
+            gh release create "$tag" Apex.ipa --target "$commit" --title "Apex Ridge 1.1" --notes-file notes.md
+          fi
+          gh release view "$tag" --json url,assets,isDraft
+          gh release download "$tag" -p Apex.ipa -D verified
+          echo "$hash  verified/Apex.ipa" | sha256sum -c -
