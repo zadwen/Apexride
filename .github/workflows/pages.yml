@@ -26,8 +26,8 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
   deploy:
-    # Publishes web/ to GitHub Pages. One-time setup: Settings > Pages >
-    # Build and deployment > Source: GitHub Actions.
+    # Publishes web/ to GitHub Pages (Settings > Pages > Source: GitHub Actions,
+    # enabled). Live at https://zadwen.github.io/Apexride/
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
